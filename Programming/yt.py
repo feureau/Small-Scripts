@@ -165,7 +165,7 @@ Key fields used:
   - missing required preservation data or invalid metadata rejects that item.
   - applies scheduling/visibility/metadata options.
   - supports dry run and blank-file safety skip.
-- `upload_new_videos(service, video_entries, skip_subtitles, *, dry_run=False, upload_thumbnails=True, ...)`:
+- `upload_new_videos(service, video_entries, skip_subtitles, *, dry_run=False, upload_thumbnails=False, ...)`:
   - validates supplied tags through the same helper used by metadata updates.
   - prepares one request body for both execution and preview.
   - Dry Run counts planned uploads separately from successful uploads; no video URL
@@ -227,6 +227,7 @@ import glob
 import math
 import random
 import threading
+import time as _time
 from copy import deepcopy
 from pathlib import Path
 from datetime import datetime, timedelta, time, timezone
@@ -357,10 +358,29 @@ def has_eng_token(text: str) -> bool:
         return False
     return bool(re.search(r'\beng\b', text.lower()))
 
+THUMBNAIL_SUFFIX_RE = re.compile(
+    r'[\-_](?:thumbnail(?:[\-_]processed)*|thumb)$',
+    flags=re.IGNORECASE,
+)
+SIDECAR_SUFFIX_RE = re.compile(
+    r'[\-_](?:youtube|thumbnail(?:[\-_]processed)*|thumb)$',
+    flags=re.IGNORECASE,
+)
+
+
+def strip_thumbnail_suffix(stem: str) -> str:
+    return THUMBNAIL_SUFFIX_RE.sub('', stem) if stem else ''
+
+
+def strip_sidecar_suffix(stem: str) -> str:
+    return SIDECAR_SUFFIX_RE.sub('', stem) if stem else ''
+
+
 def extract_trailing_hash8(text: str):
     if not text:
         return None
     stem = re.sub(r'\.[a-z0-9]{2,4}$', '', str(text), flags=re.IGNORECASE)
+    stem = strip_sidecar_suffix(stem)
     m = re.search(r'[_\-]([a-f0-9]{8})$', stem, flags=re.IGNORECASE)
     return m.group(1).lower() if m else None
 
@@ -733,27 +753,126 @@ def move_uploaded_files(video_entry, batch_id, upload_success=True):
     return moved_files
 
 
+def _expand_lookup_stems(stems) -> list[str]:
+    expanded = []
+    seen = set()
+    for raw in stems or []:
+        if not raw:
+            continue
+        for candidate in (strip_sidecar_suffix(str(raw)), str(raw)):
+            key = candidate.casefold()
+            if candidate and key not in seen:
+                seen.add(key)
+                expanded.append(candidate)
+    return expanded
+
+
+def _thumbnail_suffix_priority(path: Path) -> tuple[int, int]:
+    match = THUMBNAIL_SUFFIX_RE.search(path.stem)
+    if not match:
+        return (3, 0)
+    suffix = match.group(0).casefold()
+    processed_count = len(re.findall(r'[\-_]processed', suffix))
+    if processed_count > 0:
+        return (0, -processed_count)
+    if 'thumbnail' in suffix:
+        return (1, 0)
+    return (2, 0)
+
+
 def thumbnail_candidates(parent_dir, stems, *, allow_suffix=False):
+    parent_dir = Path(parent_dir)
+    if not parent_dir.is_dir():
+        return []
+    expanded_stems = _expand_lookup_stems(stems)
+    if not expanded_stems:
+        return []
     extensions = (".jpg", ".jpeg", ".png", ".webp")
     images = sorted(
         (f for f in parent_dir.iterdir() if f.suffix.lower() in extensions
          and f.is_file() and f.stat().st_size),
         key=lambda f: (extensions.index(f.suffix.lower()), f.name.casefold()),
     )
-    for stem in stems:
+    for stem in expanded_stems:
         matches = [f for f in images if f.stem.casefold() == stem.casefold()]
         if matches:
             return matches
+    for stem in expanded_stems:
+        matches = [
+            f for f in images
+            if THUMBNAIL_SUFFIX_RE.search(f.stem)
+            and strip_thumbnail_suffix(f.stem).casefold() == stem.casefold()
+        ]
+        if matches:
+            return sorted(
+                matches,
+                key=lambda f: (_thumbnail_suffix_priority(f), extensions.index(f.suffix.lower()), f.name.casefold()),
+            )
     if allow_suffix:
-        prefixes = tuple(stems[0].casefold() + separator for separator in "-_ ")
-        return [f for f in images if f.stem.casefold().startswith(prefixes)]
+        results = []
+        seen_paths = set()
+        for stem in expanded_stems:
+            stem_hash = extract_trailing_hash8(stem)
+            prefixes = tuple(stem.casefold() + separator for separator in "-_ ")
+            for f in images:
+                if f in seen_paths or THUMBNAIL_SUFFIX_RE.search(f.stem):
+                    continue
+                if f.stem.casefold().startswith(prefixes):
+                    cand_hash = extract_trailing_hash8(f.stem)
+                    if cand_hash and cand_hash != stem_hash:
+                        continue
+                    seen_paths.add(f)
+                    results.append(f)
+        return results
     return []
 
 
-def find_matching_thumbnail_for_stem(parent_dir: Path, stems: list[str]) -> Path | None:
-    if parent_dir.is_dir():
-        return next(iter(thumbnail_candidates(parent_dir, stems)), None)
+def find_matching_thumbnail_for_stem(parent_dir: Path, stems: list[str], *, exclude: set[Path] | None = None) -> Path | None:
+    excluded = exclude or set()
+    for candidate in thumbnail_candidates(parent_dir, stems, allow_suffix=True):
+        if candidate not in excluded:
+            return candidate
     return None
+
+
+def find_matching_subtitle_for_stem(parent_dir: Path, stems: list[str], *, exclude: set[Path] | None = None) -> Path | None:
+    parent_dir = Path(parent_dir)
+    if not parent_dir.is_dir():
+        return None
+    expanded_stems = _expand_lookup_stems(stems)
+    if not expanded_stems:
+        return None
+    excluded = exclude or set()
+    sub_exts = tuple(p.replace("*", "").lower() for p in SUBTITLE_PATTERNS)
+    subs = sorted(
+        (f for f in parent_dir.iterdir()
+         if f.is_file() and f.suffix.lower() in sub_exts and f.stat().st_size > 0 and f not in excluded),
+        key=lambda f: (sub_exts.index(f.suffix.lower()), f.name.casefold()),
+    )
+    for stem in expanded_stems:
+        for f in subs:
+            if f.stem.casefold() == stem.casefold():
+                return f
+    for stem in expanded_stems:
+        stem_hash = extract_trailing_hash8(stem)
+        prefixes = tuple(stem.casefold() + separator for separator in "-_. ")
+        for f in subs:
+            if f.stem.casefold().startswith(prefixes):
+                cand_hash = extract_trailing_hash8(f.stem)
+                if cand_hash and cand_hash != stem_hash:
+                    continue
+                return f
+    return None
+
+
+def _validate_local_thumbnail_file(thumb_path: str | Path) -> Path:
+    p = Path(thumb_path)
+    if not p.is_file() or p.stat().st_size == 0:
+        raise ValueError(f"Thumbnail '{p}' is missing or empty.")
+    file_size = p.stat().st_size
+    if file_size > YOUTUBE_THUMBNAIL_MAX_BYTES:
+        raise ValueError(f"Thumbnail '{p.name}' exceeds 2 MB limit ({file_size} bytes).")
+    return p
 
 
 def upload_video_thumbnail(service, video_id: str, thumb_path: str | Path, *, is_dry_run: bool = False) -> bool:
@@ -911,7 +1030,7 @@ class UploadJobOptions:
     video_entries: tuple[VideoEntry, ...]
     skip_subtitles: bool
     dry_run: bool = False
-    upload_thumbnails: bool = True
+    upload_thumbnails: bool = False
     notify_subscribers: bool = False
 
 
@@ -1032,7 +1151,7 @@ class MainApp:
         skip_subs_cb = ttk.Checkbutton(action_frame, text="Skip Subtitle Uploads", variable=self.skip_subs_var)
         skip_subs_cb.pack(side=tk.LEFT, padx=(0, 15))
         self.update_thumbnails_var = tk.BooleanVar(value=False)
-        self.upload_thumbnails_var = tk.BooleanVar(value=True)
+        self.upload_thumbnails_var = tk.BooleanVar(value=False)
         self.upload_thumbs_cb = ttk.Checkbutton(action_frame, text="Upload Matched Thumbnails", variable=self.upload_thumbnails_var)
         self.upload_thumbs_cb.pack(side=tk.LEFT, padx=(0, 15))
         self.save_log_var = tk.BooleanVar(value=False)
@@ -1368,12 +1487,35 @@ class MainApp:
                     logger.error(f"Failed fetching missing Main JSON IDs: {e}")
 
         matched_count = 0
+        used_thumbs = {Path(v.thumbnail_file_path) for v in self.videos_to_process if isinstance(v, VideoData) and getattr(v, 'thumbnail_file_path', None)}
+        used_subs = {Path(v.subtitle_file_path) for v in self.videos_to_process if isinstance(v, VideoData) and getattr(v, 'subtitle_file_path', None)}
+        cwd_root = Path.cwd()
         for vd_obj in self.videos_to_process:
             if not isinstance(vd_obj, VideoData):
                 continue
             match = self._match_video_to_main_json(vd_obj)
             if match:
                 self._apply_main_json_to_video(vd_obj, match, apply_metadata=apply_metadata)
+                main_fn = match.get("filename")
+                if main_fn and (not vd_obj.thumbnail_file_path or not vd_obj.subtitle_file_path):
+                    fn_path = Path(str(main_fn))
+                    main_stem = re.sub(r'\.[a-z0-9]{2,4}$', '', fn_path.name, flags=re.IGNORECASE)
+                    search_dirs = [cwd_root]
+                    if fn_path.parent != Path('.'):
+                        search_dirs.insert(0, cwd_root / fn_path.parent)
+                    for search_dir in search_dirs:
+                        if not vd_obj.thumbnail_file_path:
+                            thumb = find_matching_thumbnail_for_stem(search_dir, [main_stem], exclude=used_thumbs)
+                            if thumb:
+                                vd_obj.thumbnail_file_path = str(thumb)
+                                vd_obj.thumbnail_filename = thumb.name
+                                used_thumbs.add(thumb)
+                        if not vd_obj.subtitle_file_path:
+                            sub = find_matching_subtitle_for_stem(search_dir, [main_stem], exclude=used_subs)
+                            if sub:
+                                vd_obj.subtitle_file_path = str(sub)
+                                vd_obj.subtitle_filename = sub.name
+                                used_subs.add(sub)
                 matched_count += 1
         self.apply_filters()
         self.select_main_json_matches(silent=True)
@@ -1518,7 +1660,12 @@ class MainApp:
                             existing_set.add(str(vid))
             if not video_ids: return []
     
-            local_files = [f for f in Path.cwd().rglob('*') if f.is_file()]
+            cwd_root = Path.cwd()
+            ignored_dirs = {'originals', UPLOADED_FOLDER.lower()}
+            local_files = [
+                f for f in cwd_root.rglob('*')
+                if f.is_file() and not any(part.lower() in ignored_dirs for part in f.relative_to(cwd_root).parts[:-1])
+            ]
             logger.info(f"--- DEBUG: FOUND {len(local_files)} LOCAL FILES ---")
             metadata_title_cache = {}
             valid_metadata_files = set()
@@ -1588,8 +1735,16 @@ class MainApp:
                         best_meta_match_name = "main.json"
                         logger.info(f"  > MAIN JSON MATCH FOUND for '{vd_obj.original_title}'")
 
+                    if not orig_upload_stem and isinstance(main_json_item, dict) and main_json_item.get("filename"):
+                        main_fn = str(main_json_item["filename"])
+                        orig_upload_stem = re.sub(r'\.[a-z0-9]{2,4}$', '', Path(main_fn).name, flags=re.IGNORECASE)
+                        orig_norm_stem = normalize_for_matching(orig_upload_stem) if orig_upload_stem else ""
+                        ts_main = get_ts(main_fn)
+                        if ts_main:
+                            yt_timestamps.add(ts_main)
+
                     yt_hash_tokens = set()
-                    for src in (vd_obj.current_title, vd_obj.original_upload_filename):
+                    for src in (vd_obj.current_title, vd_obj.original_upload_filename, orig_upload_stem):
                         h = extract_trailing_hash8(src)
                         if h:
                             yt_hash_tokens.add(h)
@@ -1639,7 +1794,8 @@ class MainApp:
                         
                         current_score = float('inf')
                         file_ts = get_ts(file_path.name)
-                        file_norm_stem = normalize_for_matching(file_path.stem)
+                        file_base_stem = strip_sidecar_suffix(file_path.stem)
+                        file_norm_stem = normalize_for_matching(file_base_stem) or normalize_for_matching(file_path.stem)
                         nuclear_file = nuclear_clean(file_path.name)
                         file_hash = extract_trailing_hash8(file_path.stem)
                         hash_tiebreak = 1 if (file_hash and file_hash in yt_hash_tokens) else 0
@@ -1726,11 +1882,23 @@ class MainApp:
                         logger.error("Metadata error for '%s': %s", vd_obj.original_title, vd_obj.metadata_error)
                         best_txt_match = None
                         best_meta_match_name = None
-                    if best_txt_match and (best_thumb_match is None or best_thumb_score > best_txt_score):
-                        sibling_thumb = find_matching_thumbnail_for_stem(best_txt_match.parent, [best_txt_match.stem])
-                        if sibling_thumb and sibling_thumb not in used_thumbnail_files:
-                            best_thumb_match = sibling_thumb
-                            best_thumb_match_name = sibling_thumb.name
+                    sibling_dir = best_txt_match.parent if best_txt_match else (cwd_root if orig_upload_stem else None)
+                    sibling_stems = (
+                        _expand_lookup_stems([best_txt_match.stem, orig_upload_stem])
+                        if best_txt_match
+                        else _expand_lookup_stems([orig_upload_stem])
+                    )
+                    if sibling_dir and sibling_stems:
+                        if best_thumb_match is None or (best_txt_match and best_thumb_score > best_txt_score):
+                            sibling_thumb = find_matching_thumbnail_for_stem(sibling_dir, sibling_stems, exclude=used_thumbnail_files)
+                            if sibling_thumb:
+                                best_thumb_match = sibling_thumb
+                                best_thumb_match_name = sibling_thumb.name
+                        if best_sub_match is None or (best_txt_match and best_sub_score > best_txt_score):
+                            sibling_sub = find_matching_subtitle_for_stem(sibling_dir, sibling_stems, exclude=used_subtitle_files)
+                            if sibling_sub:
+                                best_sub_match = sibling_sub
+                                best_sub_match_name = sibling_sub.name
                     if best_txt_match or best_sub_match or best_thumb_match:
                          if best_txt_match:
                              vd_obj.description_file_path = str(best_txt_match)
@@ -1981,6 +2149,15 @@ def update_videos_on_youtube(service, processing_data):
     videos = processing_data["videos"]; is_dry_run = processing_data["is_dry_run"]
     update_metadata = processing_data.get("update_metadata", True)
     upload_thumbnails = processing_data.get("upload_thumbnails", False)
+    needs_video_update = bool(
+        update_metadata
+        or processing_data.get("update_schedule")
+        or processing_data.get("remove_schedule")
+        or processing_data.get("update_visibility")
+    )
+    if not needs_video_update and not upload_thumbnails:
+        logger.warning("No update actions enabled (Metadata, Schedule, Visibility, and Thumbnails are all unchecked).")
+        return
     start_dt, delta = None, None
     if processing_data.get("update_schedule"):
         try:
@@ -1993,6 +2170,25 @@ def update_videos_on_youtube(service, processing_data):
     success_count = 0; failed_videos = []; skipped_videos = []
     
     for i, vd in enumerate(videos):
+        if not needs_video_update:
+            thumb_path = getattr(vd, 'thumbnail_file_path', None)
+            if not thumb_path:
+                logger.info(f"({i+1}/{len(videos)}) Skipping '{vd.current_title}': no matched thumbnail.")
+                skipped_videos.append(vd.original_title)
+                continue
+            try:
+                if upload_video_thumbnail(service, vd.video_id, thumb_path, is_dry_run=is_dry_run):
+                    success_count += 1
+                else:
+                    failed_videos.append(vd.original_title)
+            except HttpError as e:
+                logger.error(f"FAILED thumbnail upload for '{vd.current_title}': {e.reason}")
+                failed_videos.append(vd.original_title)
+                if 'quota' in str(e).lower() or 'quota' in getattr(e, 'reason', '').lower():
+                    logger.error("Quota exceeded. Stopping update process.")
+                    break
+            continue
+
         # Blank File Safety Guard (only when updating metadata from a local file)
         if update_metadata and vd.description_file_path and not getattr(vd, 'main_json_dict', None):
             if Path(vd.description_file_path).stat().st_size == 0:
@@ -2080,7 +2276,7 @@ def update_videos_on_youtube(service, processing_data):
     logger.info("\n--- Update Process Summary ---")
     logger.info(f"Total processed: {len(videos)}")
     logger.info(f"Successfully updated: {success_count}")
-    if skipped_videos: logger.info(f"Skipped (blank metadata): {len(skipped_videos)}")
+    if skipped_videos: logger.info(f"Skipped: {len(skipped_videos)}")
     if failed_videos:
         logger.error(f"Failed updates: {len(failed_videos)}")
         for fv in failed_videos: logger.error(f"  - {fv}")
@@ -2117,13 +2313,114 @@ def upload_caption(service, video_id, path, language):
         media.stream().close()
 
 
-def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, *, dry_run=False, legacy_tag_cleanup=False, upload_thumbnails=True, notify_subscribers=False, report=None):
+def _finalize_pending_thumbnail(entry, outcomes, thumb_idx, label, message, report):
+    entry.upload_result = ", ".join(outcomes)
+    logger.info(f"https://youtu.be/{entry.uploaded_video_id} • {entry.upload_result}")
+    if report:
+        report(entry, f"{message} • {label}", 100)
+
+
+def _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report) -> int:
+    if report:
+        report(entry, f"Uploading thumbnail • {label}", 100)
+    try:
+        if not upload_video_thumbnail(service, entry.uploaded_video_id, entry.thumbnail_path):
+            raise ValueError("Image is missing, empty, or exceeds the size limit")
+        entry.uploaded_attachments.add("Thumbnail")
+        outcomes[thumb_idx] = "Thumbnail uploaded"
+        failures = 0
+    except Exception as error:
+        failures = 1
+        logger.error(f"Thumbnail failed for https://youtu.be/{entry.uploaded_video_id}: {error}")
+        outcomes[thumb_idx] = "Thumbnail failed"
+    _finalize_pending_thumbnail(entry, outcomes, thumb_idx, label, ", ".join(outcomes), report)
+    return failures
+
+
+def poll_and_upload_thumbnails(service, pending_thumbnails, report=None, *, poll_interval=10.0, timeout_seconds=300.0) -> int:
+    """Wait until YouTube finishes processing uploaded videos before setting custom thumbnails."""
+    if not pending_thumbnails:
+        return 0
+    failures = 0
+    remaining = list(pending_thumbnails)
+    start_mono = _time.monotonic()
+    deadline = start_mono + timeout_seconds
+
+    while remaining:
+        item_map = {}
+        list_supported = False
+        try:
+            videos_resource = service.videos()
+            list_method = getattr(videos_resource, "list", None)
+            if callable(list_method):
+                for idx in range(0, len(remaining), 50):
+                    batch_ids = [entry.uploaded_video_id for entry, _, _, _ in remaining[idx:idx + 50]]
+                    resp = list_method(part="processingDetails", id=",".join(batch_ids)).execute()
+                    if isinstance(resp, dict) and "items" in resp:
+                        list_supported = True
+                        for item in resp.get("items", []):
+                            if isinstance(item, dict) and "id" in item:
+                                item_map[item["id"]] = item
+        except Exception as exc:
+            logger.warning(f"Could not poll processingDetails ({exc}); attempting thumbnail uploads directly.")
+            list_supported = False
+
+        if not list_supported:
+            for entry, outcomes, thumb_idx, label in remaining:
+                failures += _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report)
+            return failures
+
+        still_waiting = []
+        for job in remaining:
+            entry, outcomes, thumb_idx, label = job
+            item = item_map.get(entry.uploaded_video_id)
+            if item is not None:
+                if "processingDetails" not in item:
+                    proc_status = "succeeded"
+                else:
+                    proc_status = (item.get("processingDetails") or {}).get("processingStatus")
+            else:
+                proc_status = "processing"
+
+            if proc_status in (None, "succeeded"):
+                failures += _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report)
+            elif proc_status in ("failed", "terminated"):
+                failures += 1
+                outcomes[thumb_idx] = "Thumbnail failed"
+                logger.error(f"Thumbnail failed for https://youtu.be/{entry.uploaded_video_id}: YouTube processing status '{proc_status}'")
+                _finalize_pending_thumbnail(entry, outcomes, thumb_idx, label, entry.upload_result or ", ".join(outcomes), report)
+            else:
+                still_waiting.append(job)
+
+        if not still_waiting:
+            break
+
+        now_mono = _time.monotonic()
+        if now_mono >= deadline:
+            for entry, outcomes, thumb_idx, label in still_waiting:
+                logger.warning(f"Timed out after {timeout_seconds:.0f}s waiting for YouTube processing on {entry.uploaded_video_id}; attempting thumbnail upload anyway.")
+                failures += _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report)
+            break
+
+        elapsed = int(now_mono - start_mono)
+        for entry, _, _, label in still_waiting:
+            if report:
+                report(entry, f"Waiting for YouTube processing ({elapsed}s) • {label}", 100)
+        _time.sleep(min(poll_interval, max(0.0, deadline - _time.monotonic())))
+        remaining = still_waiting
+
+    return failures
+
+
+def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, *, dry_run=False, legacy_tag_cleanup=False, upload_thumbnails=False, notify_subscribers=False, report=None):
     if service is None and not dry_run:
         raise ValueError("Not authenticated.")
     # The legacy move_files argument is accepted for callers that still pass it.
     schedule_failures = 0
     attachment_failures = 0
     success_count = 0; planned_count = 0; failed_videos = []; skipped_videos = []
+    pending_thumbnails = []
+    quota_exceeded = False
     
     for index, e in enumerate(video_entries, 1):
         label = f"File {index} of {len(video_entries)} • {Path(e.filepath).name}"
@@ -2183,26 +2480,37 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
                     schedule_failures += 1
                     outcomes.append("Needs rescheduling")
                     logger.error(f"Needs rescheduling: https://youtu.be/{e.uploaded_video_id}: {error}")
-            for kind, enabled, path in (("Thumbnail", upload_thumbnails, e.thumbnail_path),
-                                        ("Subtitles", not skip_subtitles, e.subtitle_path)):
-                if kind in e.uploaded_attachments:
-                    outcomes.append(f"{kind} uploaded")
-                elif not enabled or not path:
-                    outcomes.append(f"{kind} skipped")
-                else:
-                    show(f"Uploading {kind.lower()}", 100)
-                    try:
-                        if kind == "Thumbnail":
-                            if not upload_video_thumbnail(service, e.uploaded_video_id, path):
-                                raise ValueError("Image is missing, empty, or exceeds the size limit")
-                        else:
-                            upload_caption(service, e.uploaded_video_id, path, e.videoLanguage)
-                        e.uploaded_attachments.add(kind)
-                        outcomes.append(f"{kind} uploaded")
-                    except Exception as error:
-                        attachment_failures += 1
-                        logger.error(f"{kind} failed for https://youtu.be/{e.uploaded_video_id}: {error}")
-                        outcomes.append(f"{kind} failed")
+            # Queue valid thumbnails so Shorts finish YouTube transcoding before thumbnails.set is called.
+            if "Thumbnail" in e.uploaded_attachments:
+                outcomes.append("Thumbnail uploaded")
+            elif not upload_thumbnails or not e.thumbnail_path:
+                outcomes.append("Thumbnail skipped")
+            else:
+                try:
+                    _validate_local_thumbnail_file(e.thumbnail_path)
+                    thumb_idx = len(outcomes)
+                    outcomes.append("Thumbnail queued (waiting for processing)")
+                    pending_thumbnails.append((e, outcomes, thumb_idx, label))
+                except Exception as error:
+                    attachment_failures += 1
+                    logger.error(f"Thumbnail failed for https://youtu.be/{e.uploaded_video_id}: {error}")
+                    outcomes.append("Thumbnail failed")
+
+            if "Subtitles" in e.uploaded_attachments:
+                outcomes.append("Subtitles uploaded")
+            elif skip_subtitles or not e.subtitle_path:
+                outcomes.append("Subtitles skipped")
+            else:
+                show("Uploading subtitles", 100)
+                try:
+                    upload_caption(service, e.uploaded_video_id, e.subtitle_path, e.videoLanguage)
+                    e.uploaded_attachments.add("Subtitles")
+                    outcomes.append("Subtitles uploaded")
+                except Exception as error:
+                    attachment_failures += 1
+                    logger.error(f"Subtitles failed for https://youtu.be/{e.uploaded_video_id}: {error}")
+                    outcomes.append("Subtitles failed")
+
             e.upload_result = ", ".join(outcomes)
             logger.info(f"https://youtu.be/{e.uploaded_video_id} • {e.upload_result}")
             show(e.upload_result, 100)
@@ -2213,7 +2521,11 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
             failed_videos.append(e.title)
             if isinstance(ex, HttpError) and ('quota' in str(ex).lower() or 'quota' in getattr(ex, 'reason', '').lower()):
                 logger.error("Quota exceeded. Stopping upload process.")
+                quota_exceeded = True
                 break
+
+    if pending_thumbnails and not quota_exceeded:
+        attachment_failures += poll_and_upload_thumbnails(service, pending_thumbnails, report=report)
             
     logger.info("\n--- Upload Process Summary ---")
     logger.info(f"Total processed: {len(video_entries)}")
