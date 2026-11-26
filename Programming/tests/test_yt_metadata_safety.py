@@ -382,7 +382,7 @@ class MetadataSafetyTests(unittest.TestCase):
         values = {
             "schedule_order_var": "As is", "interval_hour_var": "1", "interval_minute_var": "0",
             "start_ent": "2030-01-01 00:00", "playlist_id_var": "", "dry_run_var": True,
-            "update_metadata_var": True, "update_schedule_var": False, "remove_schedule_var": False,
+            "update_thumbnails_var": False, "update_metadata_var": True, "update_schedule_var": False, "remove_schedule_var": False,
             "update_visibility_var": False, "visibility_choice_var": "private", "notify_subscribers_var": False,
             "category_var": "Don't Change", "metadata_lang_var": "Chinese", "audio_lang_var": "Chinese",
             "recording_date_var": "", "allow_embedding_var": True, "public_stats_var": False,

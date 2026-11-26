@@ -7,7 +7,7 @@ I have an edited talking-head / video-essay timeline in a project folder (`<proj
 ### QUICK CLARIFICATION CHECK (Ask Only If Ambiguous)
 
 Confirm or default cleanly to:
-1. **Marker Color & Style**: **`Blue`** (`|C:ResolveColorBlue`) **point markers (`|D:1`)** with `Short 01: <Title>` ... + a closing **`Outro:`** marker bounding the end of the final Short *(unless range-duration `|D:<frames>` markers or another `ResolveColor<Name>` is requested)*.
+1. **Marker Color & Style**: **`Blue`** (`|C:ResolveColorBlue`) **point markers (`|D:1`)** with `Short 01: <Title>` ... plus a closing **`Outro:`** marker at the spoken sign-off/CTA **whenever a CTA/outro exists in the video** (never fabricating a fake `Outro:` when the video ends directly on the last essay line; unless range-duration `|D:<frames>` markers or another `ResolveColor<Name>` is requested).
 2. **Segmentation Density**: Group natural essay paragraphs/topic beats into **`~45s–75s`** self-contained Shorts (keeping crisp standalone `~25s–35s` beats intact rather than forcing awkward mid-thought splits or exceeding `~75s`), covering `100%` of the timeline cleanly.
 3. **Timeline Start Timecode Base**: Match the exact start timecode of the target timeline (`00:00:00:00` for `.otio` imports vs `01:00:00:00` / `86400` frames for FCP7 XML / CMX 3600 EDL imports) and `24.000` fps NDF *(or project timeline FPS)*.
 
@@ -27,7 +27,7 @@ Confirm or default cleanly to:
    > **CRITICAL TIMECODE OFFSET RULE**:
    > If your target timeline starts at **`00:00:00:00`** (default when importing `Resolve_OTIO` `.otio` files with `global_start_time = 0.0`), writing markers at `01:00:00:00` places every marker one full hour past the end of the timeline! Conversely, writing `00:00:00:00` markers into a `01:00:00:00` sequence places them one hour before frame `0` (invisible on the timeline).
    - Detect `offset_frames` automatically before writing:
-     - Inspect `<proj_dir>/04_Timelines/**/*.otio` (`global_start_time.value` $\rightarrow$ typically `0` / `00:00:00:00`), `*.xml` (`<sequence><timecode><frame>` $\rightarrow$ typically `86400` / `01:00:00:00`), or existing cut `.edl` record-in timecode.
+     - Inspect `<proj_dir>/04_Timelines/**/*.otio` (`global_start_time.value` $\rightarrow$ **`0` / `00:00:00:00`**, also matching `1. Assembly 24p HDR.drt` `start=0`), `*.xml` (`<sequence><timecode><frame>` $\rightarrow$ typically `86400` / `01:00:00:00`), or existing cut `.edl` record-in timecode. Always emit **`00:00:00:00`-based** `_chapter_markers.edl` files by default unless the target timeline explicitly starts at `01:00:00:00`.
      - Optionally, if DaVinci Resolve is open and the user confirms which timeline is loaded, perform a strictly **read-only** query (`tl.GetStartTimecode()`, `tl.GetStartFrame()`, `tl.GetSetting("timelineFrameRate")`) — **never** call `AddMarker()`, `ImportTimelineFromFile()`, or modify the active timeline.
      - Expose an `--offset-frames` CLI argument (`0` for `00:00:00:00`, `86400` for `01:00:00:00` @ `24fps`) in your generator script so re-basing takes one command.
 
@@ -35,8 +35,11 @@ Confirm or default cleanly to:
 
 ### PHASE 1: SHORTS SEGMENTATION & CUT-BOUNDARY SNAPPING
 
-1. **Design Self-Contained Shorts Beats (`~45s–75s` Target)**:
-   - Divide the full monologue/video chronologically into self-contained Shorts (`Short 01`, `Short 02`, ..., `Short NN`) plus a final **`Outro:`** chapter marker at the end-of-essay / CTA beat so the last Short has an unambiguous end boundary.
+1. **Design Self-Contained Shorts Beats (`~45s–75s` Target) & Conditional Closing `Outro:`**:
+   - Divide the full monologue/video chronologically into self-contained Shorts (`Short 01`, `Short 02`, ..., `Short NN`).
+   - **Conditional Closing `Outro` Rule**: Inspect the final `~25s` of `[MY EDIT SRT]` (and whether spoken audio continues past the final sentence of `* - monologue.txt`) for a spoken CTA/sign-off (e.g., *"thanks for watching"*, *"that's it for today"*, *"make sure to subscribe"*, *"see you in the next video"*, *"let me know in the comments"*, sponsor/membership plug):
+     - **If detected (`outro_cta_detected = True`):** Emit a closing **`Outro:`** chapter marker snapped to the exact cut boundary (`rec_in`) where the CTA begins (splitting Mode B CTA beats cleanly if needed).
+     - **If absent (`outro_cta_detected = False`):** **Never invent a dummy `Outro:` marker** on top of the final essay line or at the very last frame; end cleanly on the final content chapter (`Short NN`) and default any downstream slicer's final segment end boundary to `total_edited_frames`.
    - Ensure every Short has:
      - **Strong opening hook** (clean thesis/question/dramatic beat—never start mid-clause).
      - **Complete core argument or narrative payoff**.
@@ -82,7 +85,7 @@ Follow these strict formatting rules:
 
 Before delivering the `.edl`, run an automated Python verification script asserting:
 1. **EDL & Parser Syntax**: Valid `TITLE:` + `FCM: NON-DROP FRAME`, sequential `001..N`, valid NDF `HH:MM:SS:FF` (`mm < 60`, `ss < 60`, `ff < fps`), strict monotonic increase, `rec_out == rec_in + 1` matching `|D:1`, and regex match `^\|C:(ResolveColor\w+)\s+\|M:([^|]+)\s+\|D:(\d+)$` (proving zero embedded `|` pipes or line breaks inside `|M:`).
-2. **Cut-Boundary & Duration Coverage**: Every marker frame (`frame - offset_frames`) exists verbatim in the timeline's `rec_in` cut boundaries, starts at relative frame `0`, and ends cleanly with the `Outro:` marker covering `100%` of `total_edited_frames`.
+2. **Cut-Boundary, Duration Coverage & Conditional `Outro` Check**: Every marker frame (`frame - offset_frames`) exists verbatim in the timeline's `rec_in` cut boundaries, starts at relative frame `0`, and covers `100%` of `total_edited_frames` (downstream slicers closing the final segment at `total_edited_frames`). If a spoken CTA/sign-off exists in the final `~25s` of the transcript (or after the final script sentence), assert the final marker is an **`Outro:`** marker snapped to that CTA's `rec_in` cut boundary; if no CTA exists, explicitly log `Outro CTA: none detected (no Outro marker expected)` rather than fabricating one.
 3. **Optional Read-Only Resolve State Assertion** *(only if Resolve is open)*: Assert `tl.GetStartTimecode()`, `timelineFrameRate`, and `len(tl.GetMarkers() or {}) == 0` (confirming the active timeline remained `100%` untouched).
 
 Finish by presenting the Short segmentation summary table (`#`, `Timecode`, `Frame`, `Duration`, `Title`) and concise **DaVinci Resolve Import Instructions**:
@@ -91,4 +94,4 @@ Finish by presenting the Short segmentation summary table (`#`, `Timecode`, `Fra
 3. Select **`04_Timelines/Markers/<stem>_chapter_markers.edl`** and verify all `Blue` chapter markers appear directly on the exact B-roll / cut boundaries.
 
 #### Optional: Direct Marker Insertion via DaVinci Resolve MCP
-When the user explicitly asks to insert the markers directly into their currently open DaVinci Resolve timeline via MCP, parse the validated `.edl` and call `tl.AddMarker(frame_rel, "Blue", name_part, note_part, 1)` (where `frame_rel` is 0-based relative to `tl.GetStartFrame()`), then assert `len(tl.GetMarkers() or {}) >= expected_count`.
+When the user explicitly asks to insert the markers directly into their currently open DaVinci Resolve timeline via MCP, parse the validated `.edl`, compute `tc_offset` dynamically against `tl.GetStartFrame()` (`-86400` if `markers[0][0] >= 86400 and tl.GetStartFrame() == 0`, else `0` when both match at `0`), call `tl.AddMarker(frame_rel, "Blue", name_part, note_part, 1)` (where `frame_rel` is 0-based relative to `tl.GetStartFrame()`), and assert `len(tl.GetMarkers() or {}) >= expected_count` with `unsnapped == []`.

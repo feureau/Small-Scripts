@@ -21,6 +21,7 @@ System Requirements & Dependencies
 ----------------------------------
 *   **Hardware**: NVIDIA GPU (for CUDA/NVENC acceleration).
 *   **Tools**: FFmpeg (with `cuda`, `nvenc`, `libass`, `loudnorm`, `dynaudnorm` support).
+*   **PyAV**: Required for FFmpeg Dolby Vision RPU injection to preserve frame timestamps.
 *   **Optional**: NVEncC (for NVEncC backend; uses FFmpeg preprocessing for unsupported filters).
 *   **Library**: `tkinterdnd2` (for drag-and-drop support).
 *   **Env Variables**: `FFMPEG_PATH` and `FFPROBE_PATH` (optional).
@@ -47,6 +48,9 @@ Core Feature Sets
         control and per hop.
     *   **Sharpening**: Integrated CAS (Contrast Adaptive Sharpen) and
         matrix-based `unsharp` filters. Enabled by default for all jobs.
+    *   **Frame timing**: Every video output uses CFR. The primary source sets
+        the exact rate unless FRUC supplies a target. Verification checks the
+        finished file's presentation timestamps.
     *   **Motion**: FRUC (Frame Rate Up-Conversion) via `minterpolate`.
     *   **Hybrid (Stacked) Mode**: Specialized layout for vertical from horizontal.
     *   **Hybrid Duo Source Swap**: Exchange Video 1 and Video 2 between fixed
@@ -78,6 +82,9 @@ Workflow Logic
 -------------------------------------------------------------------------------
 Version History
 -------------------------------------------------------------------------------
+v8.74 - Mandatory constant frame timing (2026-11-24)
+    • Preserve rational source rates across encoders, chapters and layouts.
+    • Normalize variable-rate video and verify the timestamps after final muxing.
 v8.73 - Hybrid Duo source swapping (2026-11-18)
     • FEATURE: Added a preset/job-level "Swap video sources" checkbox for
       Hybrid Duo, with stable Video 1/Video 2 file controls and a routing
@@ -580,6 +587,7 @@ import textwrap
 import hashlib
 from collections import Counter, deque
 from fractions import Fraction
+from contextlib import contextmanager
 import signal
 
 # -------------------------- Configuration / Constants --------------------------
@@ -663,6 +671,63 @@ TRIGGER_SOURCE_HDR_FILTER_LOOKUP = {
 TRIGGER_SOURCE_HDR_FILTER_REVERSE = {v: k for k, v in TRIGGER_SOURCE_HDR_FILTER_LOOKUP.items()}
 DEFAULT_TRIGGER_SOURCE_HDR_FILTER = "any"
 DEFAULT_TRIGGER_REQUIRE_CHAPTERS = False
+
+TRIGGER_ORIENT_ANY = "Any"
+TRIGGER_ORIENT_HORZ = "Horizontal (W > H)"
+TRIGGER_ORIENT_VERT = "Vertical (W < H)"
+TRIGGER_ORIENT_SQUARE = "Square (W = H)"
+TRIGGER_ORIENT_SAME = "Same as Top"
+TRIGGER_ORIENT_DIFF = "Different from Top"
+
+TRIGGER_SOURCE_ORIENT_FILTERS = [
+    TRIGGER_ORIENT_ANY,
+    TRIGGER_ORIENT_HORZ,
+    TRIGGER_ORIENT_VERT,
+    TRIGGER_ORIENT_SQUARE,
+]
+TRIGGER_SOURCE_ORIENT_LOOKUP = {
+    TRIGGER_ORIENT_ANY: "any",
+    TRIGGER_ORIENT_HORZ: "horizontal",
+    TRIGGER_ORIENT_VERT: "vertical",
+    TRIGGER_ORIENT_SQUARE: "square",
+}
+TRIGGER_SOURCE_ORIENT_REVERSE = {v: k for k, v in TRIGGER_SOURCE_ORIENT_LOOKUP.items()}
+DEFAULT_TRIGGER_SOURCE_ORIENT_FILTER = "any"
+
+TRIGGER_DUO_BOT_ORIENT_FILTERS = [
+    TRIGGER_ORIENT_ANY,
+    TRIGGER_ORIENT_HORZ,
+    TRIGGER_ORIENT_VERT,
+    TRIGGER_ORIENT_SQUARE,
+    TRIGGER_ORIENT_SAME,
+    TRIGGER_ORIENT_DIFF,
+]
+TRIGGER_DUO_BOT_ORIENT_LOOKUP = {
+    TRIGGER_ORIENT_ANY: "any",
+    TRIGGER_ORIENT_HORZ: "horizontal",
+    TRIGGER_ORIENT_VERT: "vertical",
+    TRIGGER_ORIENT_SQUARE: "square",
+    TRIGGER_ORIENT_SAME: "same_as_top",
+    TRIGGER_ORIENT_DIFF: "diff_from_top",
+}
+TRIGGER_DUO_BOT_ORIENT_REVERSE = {v: k for k, v in TRIGGER_DUO_BOT_ORIENT_LOOKUP.items()}
+DEFAULT_TRIGGER_DUO_BOT_ORIENT_FILTER = "any"
+
+
+def classify_video_orientation(info):
+    """Classify a probed video's frame dimensions as 'horizontal', 'vertical', 'square', or 'unknown'."""
+    try:
+        w = int((info or {}).get("width") or 0)
+        h = int((info or {}).get("height") or 0)
+    except (TypeError, ValueError):
+        return "unknown"
+    if w <= 0 or h <= 0:
+        return "unknown"
+    if w > h:
+        return "horizontal"
+    if w < h:
+        return "vertical"
+    return "square"
 
 DEFAULT_RESOLUTION = "2160p"
 DEFAULT_UPSCALE_ALGO = "bicubic"
@@ -3281,9 +3346,67 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         return None
 
 
+def positive_rate(value):
+    try:
+        rate = Fraction(str(value))
+    except (ValueError, ZeroDivisionError):
+        return None
+    return rate if rate > 0 else None
+
+
+def job_frame_rate(options, info):
+    if options.get("_cfr_rate"):
+        return options["_cfr_rate"]
+    if options.get("fruc"):
+        rate = positive_rate(options.get("fruc_fps", DEFAULT_FRUC_FPS))
+        if rate is None:
+            raise VideoProcessingError("Frame interpolation requires a positive target FPS.")
+        return str(rate)
+    return info["frame_rate_ratio"]
+
+
+def cadence_error(path, rate, time_base):
+    """Check presentation order, including B-frames and container tick rounding."""
+    period = 1 / (Fraction(rate) * Fraction(time_base))
+    cmd = [FFPROBE_CMD, "-v", "error", "-select_streams", "v:0", "-show_packets",
+           "-show_entries", "packet=pts,duration", "-of", "compact", path]
+    # Probe packets without decoding. Long files can exceed safe_ffprobe's
+    # metadata-only timeout. Read incrementally to avoid buffering probe text.
+    pts = []
+    last_pts = None
+    last_duration = 0
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, env=env) as probe:
+        for line in probe.stdout:
+            if not line.startswith("packet|"):
+                continue
+            fields = dict(part.split("=", 1) for part in line.rstrip().split("|") if "=" in part)
+            try:
+                timestamp = int(fields["pts"])
+            except (KeyError, ValueError):
+                probe.kill()
+                return "video packet has no presentation timestamp"
+            pts.append(timestamp)
+            if last_pts is None or timestamp > last_pts:
+                last_pts = timestamp
+                duration = fields.get("duration", "")
+                last_duration = int(duration) if duration.isdigit() else 0
+        if probe.wait():
+            raise VideoProcessingError(f"Could not read video packet timestamps from {path}")
+    if not pts:
+        return "video has no timestamped frames"
+    pts.sort()
+    for i, timestamp in enumerate(pts):
+        error = (timestamp - pts[0]) * period.denominator - i * period.numerator
+        if abs(error) >= period.denominator or (i and timestamp == pts[i - 1]):
+            return f"frame {i + 1} has PTS {timestamp}, off the {rate} fps cadence"
+    if last_duration > period + 1:
+        return f"last frame duration exceeds the {rate} fps interval"
+    return None
+
+
 def get_video_info(file_path):
     cmd = [FFPROBE_CMD, "-v", "error", "-select_streams", "v:0", "-show_entries",
-           "stream=pix_fmt,r_frame_rate,height,width,color_space,color_transfer,color_primaries,codec_name,codec_tag_string,field_order,side_data_list",
+           "stream=pix_fmt,r_frame_rate,avg_frame_rate,time_base,height,width,color_space,color_transfer,color_primaries,codec_name,codec_tag_string,field_order,side_data_list",
            "-of", "json", file_path]
     try:
         result = safe_ffprobe(cmd, "video info extraction")
@@ -3291,9 +3414,13 @@ def get_video_info(file_path):
         pix_fmt = data.get("pix_fmt", "yuv420p")
         bit_depth = 10 if (pix_fmt in ["yuv420p10le", "p010le", "yuv422p10le", "yuv444p10le"]
                            or any(b in pix_fmt for b in ("10", "12", "16"))) else 8
-        fr_str = data.get("r_frame_rate", "30/1")
-        num, den = map(int, fr_str.split('/'))
-        framerate = num / den if den != 0 else 30.0
+        nominal = positive_rate(data.get("r_frame_rate"))
+        average = positive_rate(data.get("avg_frame_rate"))
+        # VFR containers sometimes report the timestamp clock as their base FPS.
+        if nominal and average and nominal > 240 and nominal > 4 * average:
+            nominal = None
+        rate = nominal or average or Fraction(30)
+        framerate = float(rate)
         height = int(data.get("height", 1080))
         width = int(data.get("width", 1920))
         color_space = data.get("color_space", "").lower()
@@ -3324,7 +3451,8 @@ def get_video_info(file_path):
             codec_name = "av1"
         field_order = (data.get("field_order") or "progressive").lower()
         is_interlaced = field_order in ("tt", "bb", "tb", "bt")
-        return {"bit_depth": bit_depth, "framerate": framerate, "height": height, "width": width,
+        return {"frame_rate_ratio": str(rate), "time_base": data.get("time_base"),
+                "bit_depth": bit_depth, "framerate": framerate, "height": height, "width": width,
                 "is_hdr": is_hdr, "codec_name": codec_name, "is_interlaced": is_interlaced,
                 "field_order": field_order, "color_transfer": color_transfer,
                 "color_primaries": color_primaries, "color_space": color_space,
@@ -3332,7 +3460,7 @@ def get_video_info(file_path):
                 "side_data_types": sd_types, "hdr_reasons": hdr_reasons}
     except Exception as e:
         print(f"[WARN] Could not get video info for {file_path}, using defaults: {e}")
-        return {"bit_depth": 8, "framerate": 30.0, "height": 1080, "width": 1920,
+        return {"frame_rate_ratio": "30", "time_base": None, "bit_depth": 8, "framerate": 30.0, "height": 1080, "width": 1920,
                 "is_hdr": False, "codec_name": "h264", "is_interlaced": False,
                 "field_order": "progressive", "color_transfer": "",
                 "color_primaries": "", "color_space": "", "codec_tag": "",
@@ -3534,6 +3662,7 @@ def _hybrid_sources_swapped(options, orientation=None):
 
 def get_job_hash(job_options, extra_data=""):
     keys_to_hash = [
+        "mandatory-cfr-v1",
         job_options.get('manual_bitrate', ''),
         str(job_options.get('override_bitrate', False)),
         job_options.get('orientation', ''),
@@ -4570,6 +4699,8 @@ class VideoProcessorApp:
         self.trigger_duo_top_suffix_var = tk.StringVar(value="")
         self.trigger_duo_bot_suffix_var = tk.StringVar(value="")
         self.trigger_source_hdr_filter_var = tk.StringVar(value=TRIGGER_SOURCE_HDR_FILTER_ANY)
+        self.trigger_source_orient_filter_var = tk.StringVar(value=TRIGGER_ORIENT_ANY)
+        self.trigger_duo_bot_orient_filter_var = tk.StringVar(value=TRIGGER_ORIENT_ANY)
         self.trigger_require_chapters_var = tk.BooleanVar(value=DEFAULT_TRIGGER_REQUIRE_CHAPTERS)
         self.output_suffix_override_var = tk.StringVar(value="")
         self.output_suffix_override_var.trace_add("write",
@@ -6166,6 +6297,24 @@ class VideoProcessorApp:
                 "the source video contains chapter markers.\n"
                 "If checked and the video has no chapters, the preset is skipped even if "
                 "Video or Subtitle triggers match.")
+        row2_1d = ttk.Frame(row2)
+        row2_1d.pack(fill=tk.X, pady=2)
+        ttk.Label(row2_1d, text="Source/Top Orient:").pack(side=tk.LEFT, padx=(0, 4))
+        self.trigger_source_orient_combo = ttk.Combobox(
+            row2_1d, textvariable=self.trigger_source_orient_filter_var,
+            values=TRIGGER_SOURCE_ORIENT_FILTERS, state="readonly", width=17)
+        self.trigger_source_orient_combo.pack(side=tk.LEFT, padx=(0, 10))
+        ToolTip(self.trigger_source_orient_combo,
+                "Restrict auto-add by input video orientation (or Top/Left video for Hybrid Duo).\n"
+                "Any = no filter (default), Horizontal (W > H), Vertical (W < H), Square (W = H).")
+        ttk.Label(row2_1d, text="Duo Bot/Right Orient:").pack(side=tk.LEFT, padx=(0, 4))
+        self.trigger_duo_bot_orient_combo = ttk.Combobox(
+            row2_1d, textvariable=self.trigger_duo_bot_orient_filter_var,
+            values=TRIGGER_DUO_BOT_ORIENT_FILTERS, state="readonly", width=19)
+        self.trigger_duo_bot_orient_combo.pack(side=tk.LEFT, padx=(0, 4))
+        ToolTip(self.trigger_duo_bot_orient_combo,
+                "For Hybrid Duo presets: restrict auto-add by the paired Bottom/Right video's orientation.\n"
+                "Supports Horizontal, Vertical, Square, Same as Top, or Different from Top.")
         row2_1c = ttk.Frame(row2)
         row2_1c.pack(fill=tk.X, pady=2)
         cb_video_exclude = ttk.Checkbutton(row2_1c, text="Exclude Video Suffix:",
@@ -8301,9 +8450,15 @@ class VideoProcessorApp:
         self.close_gui_checkbox.pack(side=tk.LEFT, padx=(10, 0))
         self.hibernate_checkbox = ttk.Checkbutton(parent, text="Hibernate When Done",
                                                   variable=self.hibernate_when_done_var,
-                                                  command=lambda: self._update_selected_jobs(
-                                                      "hibernate_when_done"))
+                                                  command=self._on_hibernate_when_done_toggle)
         self.hibernate_checkbox.pack(side=tk.LEFT, padx=(10, 0))
+
+    def _on_hibernate_when_done_toggle(self):
+        self._hibernate_user_set = True
+        val = bool(self.hibernate_when_done_var.get())
+        for job in getattr(self, "processing_jobs", []):
+            if isinstance(job.get("options"), dict):
+                job["options"]["hibernate_when_done"] = val
 
     def open_language_font_overrides_dialog(self):
         dialog = tk.Toplevel(self.root)
@@ -10837,6 +10992,12 @@ class VideoProcessorApp:
         _src_filter_val = triggers.get("source_hdr_filter", "any")
         self.trigger_source_hdr_filter_var.set(
             TRIGGER_SOURCE_HDR_FILTER_REVERSE.get(_src_filter_val, TRIGGER_SOURCE_HDR_FILTER_ANY))
+        _src_orient_val = triggers.get("source_orientation_filter", "any")
+        self.trigger_source_orient_filter_var.set(
+            TRIGGER_SOURCE_ORIENT_REVERSE.get(_src_orient_val, TRIGGER_ORIENT_ANY))
+        _bot_orient_val = triggers.get("duo_bot_orientation_filter", "any")
+        self.trigger_duo_bot_orient_filter_var.set(
+            TRIGGER_DUO_BOT_ORIENT_REVERSE.get(_bot_orient_val, TRIGGER_ORIENT_ANY))
         self.trigger_require_chapters_var.set(
             bool(triggers.get("require_chapters", DEFAULT_TRIGGER_REQUIRE_CHAPTERS)))
         self.output_suffix_override_var.set(preset['options'].get("output_suffix_override", ""))
@@ -10948,6 +11109,10 @@ class VideoProcessorApp:
             "duo_bot_suffix": self.trigger_duo_bot_suffix_var.get().strip() or None,
             "source_hdr_filter": TRIGGER_SOURCE_HDR_FILTER_LOOKUP.get(
                 self.trigger_source_hdr_filter_var.get(), "any"),
+            "source_orientation_filter": TRIGGER_SOURCE_ORIENT_LOOKUP.get(
+                self.trigger_source_orient_filter_var.get(), "any"),
+            "duo_bot_orientation_filter": TRIGGER_DUO_BOT_ORIENT_LOOKUP.get(
+                self.trigger_duo_bot_orient_filter_var.get(), "any"),
             "require_chapters": bool(self.trigger_require_chapters_var.get()),
         }
         self.preset_manager.save_preset(name, options, triggers)
@@ -11106,6 +11271,8 @@ class VideoProcessorApp:
                 active_preset_summaries.append(
                     f"'{p_name}' [fmt={p['options'].get('output_format')}, "
                     f"source_hdr_filter={trig.get('source_hdr_filter', 'any')!r}, "
+                    f"src_orient={trig.get('source_orientation_filter', 'any')!r}, "
+                    f"bot_orient={trig.get('duo_bot_orientation_filter', 'any')!r}, "
                     f"require_chapters={bool(trig.get('require_chapters', False))}, "
                     f"video_trigger={vt!r}, video_exclude={trig.get('video_exclude_suffix')!r}, "
                     f"on_scan_subs={scan_s}, "
@@ -11136,6 +11303,20 @@ class VideoProcessorApp:
                     print(f"  [WARN] Unsaved GUI change detected on preset '{curr_gui_preset}': "
                           f"GUI require_chapters is {gui_req_chap}, but saved preset has "
                           f"{bool(saved_trig.get('require_chapters', False))}. Click 'Save Changes' to persist!")
+            if hasattr(self, 'trigger_source_orient_filter_var'):
+                gui_src_or = TRIGGER_SOURCE_ORIENT_LOOKUP.get(
+                    self.trigger_source_orient_filter_var.get(), "any")
+                if gui_src_or != saved_trig.get("source_orientation_filter", "any"):
+                    print(f"  [WARN] Unsaved GUI change detected on preset '{curr_gui_preset}': "
+                          f"GUI source_orientation_filter is '{gui_src_or}', but saved preset has "
+                          f"'{saved_trig.get('source_orientation_filter', 'any')}'. Click 'Save Preset' to persist!")
+            if hasattr(self, 'trigger_duo_bot_orient_filter_var'):
+                gui_bot_or = TRIGGER_DUO_BOT_ORIENT_LOOKUP.get(
+                    self.trigger_duo_bot_orient_filter_var.get(), "any")
+                if gui_bot_or != saved_trig.get("duo_bot_orientation_filter", "any"):
+                    print(f"  [WARN] Unsaved GUI change detected on preset '{curr_gui_preset}': "
+                          f"GUI duo_bot_orientation_filter is '{gui_bot_or}', but saved preset has "
+                          f"'{saved_trig.get('duo_bot_orientation_filter', 'any')}'. Click 'Save Preset' to persist!")
         print("=" * 78)
 
         files_processed_count = 0
@@ -11146,9 +11327,11 @@ class VideoProcessorApp:
             video_basename = os.path.splitext(os.path.basename(video_path))[0]
             print(f"\n--- [VIDEO {idx_v}/{len(targets)}] {os.path.basename(video_path)} ---")
             print(f"  Path: {video_path}")
+            _src_info = {}
             try:
                 _src_info = get_video_info(video_path)
                 _source_is_hdr = bool(_src_info.get("is_hdr", False))
+                _source_orient = classify_video_orientation(_src_info)
                 _hdr_reasons = _src_info.get("hdr_reasons") or []
                 _hdr_label = (f"HDR ({', '.join(_hdr_reasons)})"
                               if _source_is_hdr else "SDR (no HDR transfer/primaries/matrix/side-data)")
@@ -11161,12 +11344,15 @@ class VideoProcessorApp:
                       f"matrix={_src_info.get('color_space')!r}, "
                       f"side_data={_src_info.get('side_data_types')}")
                 print(f"  [DETECT] Dynamic Range => {_hdr_label}")
+                print(f"  [DETECT] Orientation => {_source_orient} ({_src_info.get('width')}x{_src_info.get('height')})")
             except Exception as e:
                 _source_is_hdr = False
+                _source_orient = "unknown"
                 print(f"  [PROBE ERROR] Failed to probe video info: {e} -> defaulting to SDR")
 
             default_detected_subs = self._detect_subtitles_for_video(video_path, verbose=True)
             _subs_cache = {("", ""): default_detected_subs}
+            _bot_info_cache = {}
             if default_detected_subs:
                 sub_summary = ", ".join(
                     f"{s['display_tag']} (suffix={s['suffix']!r})" for s in default_detected_subs
@@ -11210,6 +11396,12 @@ class VideoProcessorApp:
                     print(f"  [PRESET SKIP] '{preset_name}': source_hdr_filter is 'hdr_only', "
                           f"but '{os.path.basename(video_path)}' was detected as SDR.")
                     continue
+                _src_orient_filter = triggers.get("source_orientation_filter") or "any"
+                if _src_orient_filter != "any" and _source_orient != _src_orient_filter:
+                    print(f"  [PRESET SKIP] '{preset_name}': source_orientation_filter is "
+                          f"'{_src_orient_filter}', but '{os.path.basename(video_path)}' is "
+                          f"'{_source_orient}' ({_src_info.get('width')}x{_src_info.get('height')}).")
+                    continue
                 if bool(triggers.get("require_chapters", False)):
                     if not _video_chapters_checked:
                         _chapters = get_video_chapters(video_path)
@@ -11226,6 +11418,39 @@ class VideoProcessorApp:
                     print(f"  [PRESET SKIP] '{preset_name}': hybrid-duo requires video basename "
                           f"ending in {'/'.join(expected_tops)} (got '{video_basename}').")
                     continue
+                _bot_orient_filter = triggers.get("duo_bot_orientation_filter") or "any"
+                if is_hybrid_duo and _bot_orient_filter != "any":
+                    _bot_path = self._derive_duo_bot_path(video_path, triggers)
+                    if not _bot_path or not os.path.exists(_bot_path):
+                        print(f"  [PRESET SKIP] '{preset_name}': duo_bot_orientation_filter is "
+                              f"'{_bot_orient_filter}', but paired bottom/right video was not found "
+                              f"(expected '{os.path.basename(_bot_path) if _bot_path else ''}').")
+                        continue
+                    if _bot_path not in _bot_info_cache:
+                        try:
+                            _bi = get_video_info(_bot_path)
+                            _bo = classify_video_orientation(_bi)
+                            _bot_info_cache[_bot_path] = (_bi, _bo)
+                            print(f"  [DETECT] Paired Duo Bot '{os.path.basename(_bot_path)}' => "
+                                  f"{_bo} ({_bi.get('width')}x{_bi.get('height')})")
+                        except Exception as e:
+                            _bot_info_cache[_bot_path] = ({}, "unknown")
+                            print(f"  [PROBE ERROR] Failed to probe paired Duo Bot '{_bot_path}': {e}")
+                    _bot_info, _bot_orient = _bot_info_cache[_bot_path]
+                    _bot_ok = True
+                    if _bot_orient_filter in ("horizontal", "vertical", "square"):
+                        _bot_ok = (_bot_orient == _bot_orient_filter)
+                    elif _bot_orient_filter == "same_as_top":
+                        _bot_ok = (_bot_orient != "unknown" and _bot_orient == _source_orient)
+                    elif _bot_orient_filter == "diff_from_top":
+                        _bot_ok = (_bot_orient != "unknown" and _source_orient != "unknown"
+                                   and _bot_orient != _source_orient)
+                    if not _bot_ok:
+                        print(f"  [PRESET SKIP] '{preset_name}': duo_bot_orientation_filter is "
+                              f"'{_bot_orient_filter}' (top='{_source_orient}'), but "
+                              f"'{os.path.basename(_bot_path)}' is '{_bot_orient}' "
+                              f"({_bot_info.get('width')}x{_bot_info.get('height')}).")
+                        continue
                 video_exclude = triggers.get('video_exclude_suffix')
                 video_exclude_patterns = ([s.strip() for s in video_exclude.split(',') if s.strip()]
                                           if video_exclude else None)
@@ -11618,6 +11843,14 @@ class VideoProcessorApp:
                     self.trigger_source_hdr_filter_var.set(
                         TRIGGER_SOURCE_HDR_FILTER_REVERSE.get(
                             _src_filter_val, TRIGGER_SOURCE_HDR_FILTER_ANY))
+                if hasattr(self, 'trigger_source_orient_filter_var'):
+                    self.trigger_source_orient_filter_var.set(
+                        TRIGGER_SOURCE_ORIENT_REVERSE.get(
+                            triggers.get("source_orientation_filter", "any"), TRIGGER_ORIENT_ANY))
+                if hasattr(self, 'trigger_duo_bot_orient_filter_var'):
+                    self.trigger_duo_bot_orient_filter_var.set(
+                        TRIGGER_DUO_BOT_ORIENT_REVERSE.get(
+                            triggers.get("duo_bot_orientation_filter", "any"), TRIGGER_ORIENT_ANY))
                 if hasattr(self, 'trigger_require_chapters_var'):
                     self.trigger_require_chapters_var.set(
                         bool(triggers.get("require_chapters", DEFAULT_TRIGGER_REQUIRE_CHAPTERS)))
@@ -11646,6 +11879,10 @@ class VideoProcessorApp:
                 self.trigger_duo_bot_suffix_var.set("")
             if hasattr(self, 'trigger_source_hdr_filter_var'):
                 self.trigger_source_hdr_filter_var.set(TRIGGER_SOURCE_HDR_FILTER_ANY)
+            if hasattr(self, 'trigger_source_orient_filter_var'):
+                self.trigger_source_orient_filter_var.set(TRIGGER_ORIENT_ANY)
+            if hasattr(self, 'trigger_duo_bot_orient_filter_var'):
+                self.trigger_duo_bot_orient_filter_var.set(TRIGGER_ORIENT_ANY)
             if hasattr(self, 'trigger_require_chapters_var'):
                 self.trigger_require_chapters_var.set(False)
         self._suppress_subtitle_path_trace = True
@@ -11824,7 +12061,8 @@ class VideoProcessorApp:
         self._on_merged_aspect_change(self.merged_aspect_var.get())
         self.generate_log_var.set(options.get("generate_log", False))
         self.close_gui_var.set(options.get("close_gui_on_processing", False))
-        self.hibernate_when_done_var.set(options.get("hibernate_when_done", False))
+        if not getattr(self, "_hibernate_user_set", False) and options.get("hibernate_when_done", False):
+            self.hibernate_when_done_var.set(True)
         self.burn_subtitles_var.set(options.get("burn_subtitles", DEFAULT_BURN_SUBTITLES))
         self.override_bitrate_var.set(options.get("override_bitrate", False))
         self.manual_bitrate_var.set(options.get("manual_bitrate", "0"))
@@ -12896,6 +13134,9 @@ class VideoProcessorApp:
                   f"Using 'nvencc_with_ffmpeg' for '{job['display_name']}'.")
             encoder_backend = "nvencc_with_ffmpeg"
             options["encoder_backend"] = encoder_backend
+        if options.get("fruc") and encoder_backend in ("nvencc_only", "nvencc_video_with_ffmpeg_audio"):
+            encoder_backend = options["encoder_backend"] = "nvencc_with_ffmpeg"
+            print("[INFO] Using FFmpeg preprocessing for frame interpolation.")
         if requested_orientation == "horizontal + vertical":
             merged_aspect = options.get("merged_aspect", DEFAULT_HORIZONTAL_ASPECT)
             if self._aspect_to_orientation(merged_aspect) == "vertical":
@@ -13068,6 +13309,9 @@ class VideoProcessorApp:
                 hybrid_layout_info = (_layout_info, _seam_info_bot)
             else:
                 _layout_info = info
+
+            options["_cfr_rate"] = job_frame_rate(options, _layout_info)
+            print(f"[INFO] Output frame timing: {options['_cfr_rate']} fps CFR")
 
             # v8.59 MULTI-STAGE PLAN
             # Both hops can carry their own algorithm/level via the
@@ -13290,7 +13534,9 @@ class VideoProcessorApp:
                     options.pop("seek_start", None)
                     seek_start = None
                     options["_force_pq_tags"] = True
-                    if encoder_backend == "nvencc_with_ffmpeg":
+                    options["_truehdr_preprocessed"] = True
+                    if (encoder_backend == "nvencc_with_ffmpeg" and not options.get("fruc")
+                            and not options.get("add_blank_end")):
                         encoder_backend = "nvencc_only"
                     # Multi-stage superres: DV path demotes the backend,
                     # which would lose the promotion. Reapply if the
@@ -13305,12 +13551,21 @@ class VideoProcessorApp:
                     raise VideoProcessingError(
                         "Dolby Vision output requires both cm_analyze and "
                         "dovi_tool on PATH.")
-                print(f"[INFO] Analyzing {os.path.basename(effective_job['video_path'])} "
-                      f"for Dolby Vision metadata...")
-                dv_rpu_path, dv_xml_path = self._generate_dolby_vision_rpu(
-                    effective_job['video_path'], output_dir, options, effective_info,
-                    basename_override=_dv_basename)
-                options["_dovi_rpu_path"] = dv_rpu_path
+                # DV metadata is indexed by frame. Analyze the rendered pictures
+                # whenever conversion would change the source frame sequence.
+                analyze_source = encoder_backend != "nvencc_with_ffmpeg" and not options.get("fruc")
+                if analyze_source:
+                    analyze_source = bool(effective_info["time_base"] and not cadence_error(
+                        effective_job["video_path"], options["_cfr_rate"], effective_info["time_base"]))
+                if not analyze_source and encoder_backend != "ffmpeg_only":
+                    encoder_backend = options["encoder_backend"] = "nvencc_with_ffmpeg"
+                if analyze_source and not (encoder_backend == "ffmpeg_only" and options.get("add_blank_end")):
+                    print(f"[INFO] Analyzing {os.path.basename(effective_job['video_path'])} "
+                          f"for Dolby Vision metadata...")
+                    dv_rpu_path, dv_xml_path = self._generate_dolby_vision_rpu(
+                        effective_job['video_path'], output_dir, options, effective_info,
+                        basename_override=_dv_basename)
+                    options["_dovi_rpu_path"] = dv_rpu_path
             # HDR (non-DV) path: Smart Auto-Switch.
             # When resolution changes (e.g. upscaling 1080p -> 4K), run TrueHDR
             # as a dedicated preprocessor pass at source resolution to keep
@@ -13461,8 +13716,7 @@ class VideoProcessorApp:
                 # For hybrid+DV, output the preprocessor as ProRes so cm_analyze
                 # reads the composite directly. Skips the HEVC->ProRes transcode
                 # step entirely and lets NVEncC consume the same file.
-                _use_prores_composite = bool(_is_dv and _is_hybrid)
-                if _use_prores_composite:
+                if _is_dv:
                     options["_dv_prores_preproc"] = True
                     _preproc_suffix = ".mov"
                 else:
@@ -13484,7 +13738,7 @@ class VideoProcessorApp:
                     _defer_lut = _can_defer_hdr_to_sdr_lut_to_nvencc(
                         options, effective_info, _seam_info_bot, orientation)
                     _defer_subs_to_nvencc = (
-                        not (_is_dv and _is_hybrid)
+                        not _is_dv
                         and not (do_sdr_conv and _is_hybrid)
                     )
                 pre_ass = None if _defer_subs_to_nvencc else ass_burn_path
@@ -13508,8 +13762,8 @@ class VideoProcessorApp:
                     composite_source = truehdr_intermediate
                     composite_info = get_video_info(truehdr_intermediate)
                     options["_force_pq_tags"] = True
-                # Hybrid DV: generate RPU from composite (or PQ composite)
-                if _is_dv and _is_hybrid:
+                # Analyze the actual CFR frames after interpolation and compositing.
+                if _is_dv:
                     fmt_ok, dv_ok = check_dolby_tools()
                     if not fmt_ok or not dv_ok:
                         raise VideoProcessingError(
@@ -13622,9 +13876,14 @@ class VideoProcessorApp:
                     "nvencc_with_ffmpeg", "nvencc_only",
                     "nvencc_video_with_ffmpeg_audio")
                 if not nvencc_native_dv:
+                    if dv_rpu_path is None:
+                        analysis_options = dict(options, seek_start=None, seek_duration=None)
+                        dv_rpu_path, dv_xml_path = self._generate_dolby_vision_rpu(
+                            output_file, output_dir, analysis_options, get_video_info(output_file),
+                            basename_override=_dv_basename)
                     print(f"[INFO] Injecting RPU into encoded file...")
                     dv_mp4 = self._inject_dolby_vision_rpu(
-                        output_file, dv_rpu_path, output_dir, info)
+                        output_file, dv_rpu_path, output_dir)
                     try:
                         os.replace(dv_mp4, output_file)
                     except Exception as e:
@@ -14082,6 +14341,7 @@ class VideoProcessorApp:
         codec_name = codec_map.get(selected_codec, "h264")
         cmd = [NVENCC_CMD, "--avsw" if use_avsw_reader else "--avhw",
                "--codec", codec_name, "--output", output_file, "-i", input_file]
+        cmd.extend(["--avsync", "forcecfr", "--fps", job_frame_rate(options, info)])
         # v8.40 EXACT-DURATION PIN (NVEncC muxer)
         # Same AAC-padding rationale as the FFmpeg path: without an
         # explicit output window, the container's mvhd reports the padded
@@ -14343,8 +14603,40 @@ class VideoProcessorApp:
                 cmd.extend(["--audio-copy"])
         return cmd
 
+    @contextmanager
+    def _cfr_reader_command(self, cmd, work_dir):
+        # NVEncC's avsw reader can pass VFR timestamps through even with
+        # forcecfr. Feed it exact CFR frames when a timing conversion is needed.
+        if "--avsw" not in cmd:
+            yield cmd
+            return
+        input_index = cmd.index("-i") + 1
+        source = cmd[input_index]
+        rate = cmd[cmd.index("--fps") + 1]
+        info = get_video_info(source)
+        if info["time_base"] and not cadence_error(source, rate, info["time_base"]):
+            yield cmd
+            return
+        fd, normalized = tempfile.mkstemp(prefix="vid_temp_cfr_", suffix=".nut", dir=work_dir)
+        os.close(fd)
+        register_temp_file(normalized)
+        try:
+            self.run_external_tool([
+                FFMPEG_CMD, "-y", "-i", source, "-map", "0:v:0", "-map", "0:a?",
+                "-vf", f"fps={rate}", "-c:v", "ffv1", "-c:a", "copy", normalized,
+            ], "Normalize frame timestamps for NVEncC software decoding")
+            prepared = list(cmd)
+            prepared[input_index] = normalized
+            yield prepared
+        finally:
+            cleanup_single_temp_file(normalized)
+
     def run_nvencc_command(self, cmd, duration=None, progress_callback=None, cwd=None):
-        global CURRENT_FFMPEG_PROCESS
+        work_dir = os.path.dirname(os.path.abspath(cmd[cmd.index("--output") + 1]))
+        with self._cfr_reader_command(cmd, work_dir) as prepared:
+            return self._run_nvencc_process(prepared, duration, progress_callback, cwd)
+
+    def _run_nvencc_process(self, cmd, duration, progress_callback, cwd):
         print("Running NVEncC command:")
         print(" ".join(f'"{c}"' if " " in c else c for c in cmd))
         global CURRENT_FFMPEG_PROCESS
@@ -14502,6 +14794,8 @@ class VideoProcessorApp:
         transform that changes pixel luminance, a source RPU would
         describe the wrong pixels and cm_analyze must be re-run."""
         reasons = []
+        if options.get("seek_start") is not None or options.get("seek_duration") is not None:
+            reasons.append("the output is a segment of the source")
         res_key = str(options.get("resolution", "original")).lower()
         if res_key != "original":
             reasons.append(f"target resolution is {res_key}")
@@ -14615,6 +14909,7 @@ class VideoProcessorApp:
         # subtitle burn-in, FRUC, SDR-to-HDR conversion, hybrid
         # stacking or background effect blocks reuse.
         _src_codec_v838 = str(info.get("codec_name", "")).lower()
+        target_rate = job_frame_rate(options, info)
         if _src_codec_v838 == "hevc":
             _valid_v838, _reasons_v838 = self._source_rpu_is_still_valid(
                 options)
@@ -14704,6 +14999,7 @@ class VideoProcessorApp:
                 _prores_cmd.extend(["-t", str(_sk_dur)])
             _prores_cmd.extend([
                 "-map", "0:v:0",
+                "-vf", f"fps={target_rate}", "-r:v", target_rate, "-fps_mode:v", "cfr",
                 "-c:v", "prores_ks",
                 "-profile:v", "1",
                 "-pix_fmt", "yuv422p10le",
@@ -14717,7 +15013,7 @@ class VideoProcessorApp:
             print(f"[INFO] cm_analyze input: {os.path.basename(analysis_src)} "
                   f"(ProRes 422 LT, {_w}x{_h}, {_size_mb:.1f} MB)")
 
-        fps = info.get("framerate", 24)
+        fps = float(Fraction(target_rate))
         if abs(fps - round(fps)) < 1e-6:
             fps_arg = str(int(round(fps)))
         else:
@@ -14759,47 +15055,48 @@ class VideoProcessorApp:
 
         return rpu_path, xml_path
 
-    def _inject_dolby_vision_rpu(self, encoded_file, rpu_path, work_dir, source_info):
+    def _inject_dolby_vision_rpu(self, encoded_file, rpu_path, work_dir):
+        try:
+            import av
+        except ImportError as exc:
+            raise VideoProcessingError(
+                "FFmpeg Dolby Vision injection needs PyAV to preserve video timestamps "
+                "(install with python -m pip install av).") from exc
         base = os.path.splitext(os.path.basename(encoded_file))[0]
         safe_base = re.sub(r'[\\/*?:"<>|]', "", base).strip()
-        hevc_path = os.path.join(work_dir, f"{safe_base}.annexb.hevc")
-        dv_hevc = os.path.join(work_dir, f"{safe_base}.dv.hevc")
         final_mp4 = os.path.join(work_dir, f"{safe_base}.DV.mp4")
+        with tempfile.TemporaryDirectory(prefix="vid_temp_dv_", dir=work_dir) as temp_dir:
+            hevc_path = os.path.join(temp_dir, "original.hevc")
+            dv_hevc = os.path.join(temp_dir, "injected.hevc")
+            timed_video = os.path.join(temp_dir, "timed.mp4")
+            cmd = [FFMPEG_CMD, "-y", "-i", encoded_file,
+                   "-c:v", "copy", "-bsf:v", "hevc_mp4toannexb",
+                   "-f", "hevc", hevc_path]
+            self.run_external_tool(cmd, "ffmpeg extract HEVC")
 
-        cmd = [FFMPEG_CMD, "-y", "-i", encoded_file,
-               "-c:v", "copy", "-bsf:v", "hevc_mp4toannexb",
-               "-f", "hevc", hevc_path]
-        self.run_external_tool(cmd, "ffmpeg extract HEVC")
+            cmd = [DOVI_TOOL_CMD, "inject-rpu",
+                   "-i", hevc_path, "--rpu-in", rpu_path, "-o", dv_hevc]
+            self.run_external_tool(cmd, "dovi_tool inject-rpu")
 
-        cmd = [DOVI_TOOL_CMD, "inject-rpu",
-               "-i", hevc_path, "--rpu-in", rpu_path, "-o", dv_hevc]
-        self.run_external_tool(cmd, "dovi_tool inject-rpu")
-
-        fps = source_info.get("framerate", 24)
-        if abs(fps - round(fps)) < 1e-6:
-            fps_arg = str(int(round(fps)))
-        else:
-            fps_arg = f"{fps:.6f}"
-
-        cmd = [FFMPEG_CMD, "-y",
-               "-fflags", "+genpts",
-               "-r", fps_arg,
-               "-i", dv_hevc,
-               "-i", encoded_file,
-               "-map", "0:v", "-map", "1:a?",
-               "-c:v", "copy", "-c:a", "copy",
-               "-tag:v", "hvc1",
-               "-strict", "unofficial",
-               "-movflags", "+faststart",
-               final_mp4]
-        self.run_external_tool(cmd, "ffmpeg remux DV MP4")
-
-        for p in (hevc_path, dv_hevc):
-            if os.path.exists(p):
-                try:
-                    os.remove(p)
-                except Exception:
-                    pass
+            # An elementary HEVC stream has no container PTS/DTS. Assigning
+            # timestamps in packet order breaks presentation order for B-frames.
+            # RPU injection preserves access-unit order, so copy timing one-for-one.
+            with av.open(encoded_file) as original, av.open(dv_hevc) as injected, av.open(timed_video, "w") as dst:
+                src = original.streams.video[0]
+                raw = injected.streams.video[0]
+                video = dst.add_stream_from_template(raw)
+                video.time_base = src.time_base
+                timing = (p for p in original.demux(src) if p.size)
+                packets = (p for p in injected.demux(raw) if p.size)
+                for stamp, packet in zip(timing, packets, strict=True):
+                    packet.stream = video
+                    packet.time_base = stamp.time_base
+                    packet.pts, packet.dts, packet.duration = stamp.pts, stamp.dts, stamp.duration
+                    dst.mux(packet)
+            cmd = [FFMPEG_CMD, "-y", "-copyts", "-i", timed_video, "-i", encoded_file,
+                   "-map", "0:v", "-map", "1:a?", "-c", "copy", "-tag:v", "hvc1",
+                   "-strict", "unofficial", "-movflags", "+faststart", final_mp4]
+            self.run_external_tool(cmd, "ffmpeg remux DV MP4")
 
         return final_mp4
 
@@ -14910,7 +15207,10 @@ class VideoProcessorApp:
                 cmd.extend(["--seek", "0", "--seekto", f"{_src_dur:.6f}"])
         cmd.extend(["-i", input_file, "--output", out_path])
 
-        self.run_external_tool(cmd, "NVEncC TrueHDR")
+        prepass_rate = info["frame_rate_ratio"] if options.get("fruc") else job_frame_rate(options, info)
+        cmd.extend(["--avsync", "forcecfr", "--fps", prepass_rate])
+        with self._cfr_reader_command(cmd, work_dir) as prepared:
+            self.run_external_tool(prepared, "NVEncC TrueHDR")
         return out_path
 
     def _nvvfx_superres_preprocess(self, input_file, work_dir, options,
@@ -15003,6 +15303,8 @@ class VideoProcessorApp:
             _inter_codec_args = ["--output-depth", "10", "--profile", "main10"]
         cmd = [NVENCC_CMD, "--avsw" if _use_avsw else "--avhw",
                "--codec", _inter_codec]
+        prepass_rate = _src_info["frame_rate_ratio"] if options.get("fruc") else job_frame_rate(options, _src_info)
+        cmd.extend(["--avsync", "forcecfr", "--fps", prepass_rate])
         cmd.extend(_inter_codec_args)
         if options.get("nvenc_intermediate_all_i", DEFAULT_NVENC_INTERMEDIATE_ALL_I):
             cmd.extend(["--gop-len", "1", "--bframes", "0"])
@@ -15020,7 +15322,8 @@ class VideoProcessorApp:
                "--audio-copy",
                "-i", input_file, "--output", out_path])
 
-        self.run_external_tool(cmd, "NVEncC SuperRes preprocessor")
+        with self._cfr_reader_command(cmd, work_dir) as prepared:
+            self.run_external_tool(prepared, "NVEncC SuperRes preprocessor")
         return out_path
 
     def construct_ffmpeg_audio_prepass(self, input_file, output_audio, options,
@@ -15051,6 +15354,7 @@ class VideoProcessorApp:
         if orientation == "hybrid-duo (dual source)":
             file_path, bot_path = self._resolve_hybrid_source_paths(file_path, options)
         info = get_video_info(file_path)
+        target_rate = job_frame_rate(options, info)
         decoder_available, _ = check_decoder_availability(info["codec_name"])
         decoder_map = {"h264": "h264_cuvid", "hevc": "hevc_cuvid",
                        "av1": "av1_cuvid", "vp9": "vp9_cuvid"}
@@ -15460,7 +15764,7 @@ class VideoProcessorApp:
                 f"setparams=color_primaries={_cp_fix}:color_trc={_ct_fix}:colorspace={_cm_fix}:range={_r_fix}"
             )
             if options.get("fruc"):
-                cpu_chain.append(f"minterpolate=fps={options.get('fruc_fps')}")
+                cpu_chain.append(f"minterpolate=fps={target_rate}")
             if options.get("use_sharpening"):
                 algo = options.get("sharpening_algo")
                 strength = options.get("sharpening_strength", "0.5")
@@ -15836,7 +16140,7 @@ class VideoProcessorApp:
                     f"setparams=color_primaries={_cp_fix}:color_trc={_ct_fix}:colorspace={_cm_fix}:range={_r_fix}"
                 )
             if options.get("fruc"):
-                cpu_filters.append(f"minterpolate=fps={options.get('fruc_fps')}")
+                cpu_filters.append(f"minterpolate=fps={target_rate}")
             if options.get("use_sharpening"):
                 algo = options.get("sharpening_algo")
                 strength = options.get("sharpening_strength", "0.5")
@@ -15987,6 +16291,12 @@ class VideoProcessorApp:
             elif video_in_tag != cuda_video_in:
                 video_out_tag = video_in_tag
 
+        # Snap the composited picture to the job clock before concatenating a
+        # blank tail. An explicit filter also handles the final held VFR frame.
+        cfr_input = video_out_tag if video_out_tag.startswith("[") else f"[{video_out_tag}]"
+        filter_complex_parts.append(f"{cfr_input}fps={target_rate}[v_cfr]")
+        video_out_tag = "[v_cfr]"
+
         if options.get("add_blank_end", DEFAULT_ADD_BLANK_END):
             try:
                 _blank_dur = float(options.get("blank_end_duration", DEFAULT_BLANK_END_DURATION))
@@ -15995,23 +16305,17 @@ class VideoProcessorApp:
             if _blank_dur > 0:
                 if 'target_w' not in locals() or target_w is None or 'target_h' not in locals() or target_h is None:
                     target_w, target_h = self.compute_target_resolution_for_options(options, info, orientation)
-                _blank_fps = float(options.get("fruc_fps", 60)) if options.get("fruc") else float(info.get("framerate", 30.0) or 30.0)
                 _blank_v_src = (
-                    f"color=c=black:s={target_w}x{target_h}:r={_blank_fps}:d={_blank_dur},"
+                    f"color=c=black:s={target_w}x{target_h}:r={target_rate}:d={_blank_dur},"
                     f"format={target_cpu_pix_fmt},setsar=1,"
                     f"setparams=color_primaries={_cp_fix}:color_trc={_ct_fix}:colorspace={_cm_fix}:range={_r_fix}[v_blank_src]"
                 )
                 filter_complex_parts.append(_blank_v_src)
-                if video_out_tag.startswith("["):
-                    _v_in_tag = video_out_tag
-                else:
-                    _v_in_tag = f"[{video_out_tag}]"
-                    filter_complex_parts.append(
-                        f"{_v_in_tag}format={target_cpu_pix_fmt},setsar=1,"
-                        f"setparams=color_primaries={_cp_fix}:color_trc={_ct_fix}:colorspace={_cm_fix}:range={_r_fix}[v_main_base]"
-                    )
-                    _v_in_tag = "[v_main_base]"
-                filter_complex_parts.append(f"{_v_in_tag}[v_blank_src]concat=n=2:v=1:a=0[v_out_blank]")
+                filter_complex_parts.append(
+                    f"{video_out_tag}format={target_cpu_pix_fmt},setsar=1,"
+                    f"setparams=color_primaries={_cp_fix}:color_trc={_ct_fix}:colorspace={_cm_fix}:range={_r_fix}[v_main_base]"
+                )
+                filter_complex_parts.append("[v_main_base][v_blank_src]concat=n=2:v=1:a=0[v_out_blank]")
                 video_out_tag = "[v_out_blank]"
 
                 audio_fc_extra = []
@@ -16082,7 +16386,7 @@ class VideoProcessorApp:
             full_fc = ";".join(filter(None, filter_complex_parts +
                                       ([audio_fc_str] if audio_fc_str else [])))
             cmd.extend(["-filter_complex", full_fc])
-        cmd.extend(["-map", video_out_tag])
+        cmd.extend(["-map", video_out_tag, "-r:v", target_rate, "-fps_mode:v", "cfr"])
         cmd.extend(audio_cmd_parts)
         bitrate_kbps, max_duration, input_duration = self.compute_target_bitrate_kbps(
             options, info, file_path)
@@ -16116,7 +16420,7 @@ class VideoProcessorApp:
                 _pin_dur += _blank_dur_pin
         if _pin_dur > 0:
             cmd.extend(["-t", f"{_pin_dur:.6f}"])
-        gop_len = math.ceil(info["framerate"] / 2) if info["framerate"] > 0 else 30
+        gop_len = math.ceil(Fraction(target_rate) / 2)
         if encoder_backend == "preprocess":
             # Near-lossless intermediate (CQ 14). The preproc output is
             # re-encoded at least once downstream (twice when TrueHDR
@@ -16610,6 +16914,9 @@ class VideoProcessorApp:
         if not self.validate_processing_settings():
             return
         self.output_mode = self.output_mode_var.get()
+        hibernate_flag = bool(self.hibernate_when_done_var.get()) or any(
+            j.get('options', {}).get('hibernate_when_done', False) for j in self.processing_jobs
+        )
         close_gui = self.close_gui_var.get()
         if close_gui:
             jobs_snapshot = copy.deepcopy(self.processing_jobs)
@@ -16617,16 +16924,30 @@ class VideoProcessorApp:
             tracker.start()
             print("\n[INFO] 'Close GUI on Processing' enabled. Closing GUI and processing in console...")
             self.root.destroy()
-            self._process_files_console(jobs_snapshot, tracker=tracker)
+            self._process_files_console(jobs_snapshot, hibernate_when_done=hibernate_flag, tracker=tracker)
             return
         self.start_button.config(state="disabled")
         if hasattr(self, 'test_button'):
             self.test_button.config(state="disabled")
-        hibernate_flag = bool(self.hibernate_when_done_var.get())
         threading.Thread(target=self._process_files_thread,
                          args=(None, hibernate_flag, BatchTracker(self.processing_jobs).start()), daemon=True).start()
 
-    def _process_files_console(self, jobs, tracker=None):
+    def _trigger_system_hibernate(self):
+        print("\n[INFO] Hibernate requested. Hibernating system...", flush=True)
+        res = subprocess.run(["shutdown", "/h"], capture_output=True, text=True)
+        if res.returncode != 0:
+            err_detail = (res.stderr or res.stdout or "").strip()
+            print(f"[WARN] 'shutdown /h' exited with code {res.returncode}"
+                  + (f": {err_detail}" if err_detail else "")
+                  + "; attempting PowrProf.SetSuspendState fallback...", flush=True)
+            if sys.platform == "win32":
+                try:
+                    import ctypes
+                    ctypes.windll.PowrProf.SetSuspendState(1, 0, 0)
+                except Exception as e:
+                    print(f"[ERROR] Hibernate fallback failed: {e}", flush=True)
+
+    def _process_files_console(self, jobs, hibernate_when_done=False, tracker=None):
         if tracker is None:
             tracker = BatchTracker(jobs)
             tracker.start()
@@ -16666,10 +16987,11 @@ class VideoProcessorApp:
             CURRENT_BATCH_TRACKER = None
         final_message = f"Processing Complete in {tracker.get_total_duration_str()}: {successful} successful, {failed} failed"
         print("\n" + "=" * 80 + "\n" + final_message)
-        hibernate = any(j.get('options', {}).get('hibernate_when_done', False) for j in jobs)
+        hibernate = bool(hibernate_when_done) or any(
+            j.get('options', {}).get('hibernate_when_done', False) for j in jobs
+        )
         if hibernate:
-            print("\n[INFO] Hibernate requested. Hibernating system...")
-            subprocess.run(["shutdown", "/h"], shell=True)
+            self._trigger_system_hibernate()
         sys.exit(0)
 
     def _process_files_thread(self, jobs_to_process=None, hibernate_when_done=False, tracker=None):
@@ -16722,9 +17044,11 @@ class VideoProcessorApp:
         self.root.after(0, lambda: self.start_button.config(state="normal"))
         if hasattr(self, 'test_button'):
             self.root.after(0, lambda: self.test_button.config(state="normal"))
-        if hibernate_when_done:
-            print("\n[INFO] Hibernate requested. Hibernating system...")
-            subprocess.run(["shutdown", "/h"], shell=True)
+        hibernate = bool(hibernate_when_done) or any(
+            j.get('options', {}).get('hibernate_when_done', False) for j in jobs_to_process
+        )
+        if hibernate:
+            self._trigger_system_hibernate()
 
     def run_ffmpeg_command(self, cmd, duration=None, options=None, cwd=None):
         prepared_cmd = list(cmd)
@@ -16753,9 +17077,14 @@ class VideoProcessorApp:
         print(f"--- Verifying output: {os.path.basename(file_path)} ---")
         try:
             cmd = [FFPROBE_CMD, "-v", "error", "-select_streams", "v:0", "-show_entries",
-                   "stream=width,height,codec_name,pix_fmt,color_primaries,color_transfer,color_space",
+                   "stream=width,height,codec_name,pix_fmt,color_primaries,color_transfer,color_space,time_base,r_frame_rate",
                    "-of", "json", file_path]
             video_info = json.loads(safe_ffprobe(cmd, "output video verification").stdout)["streams"][0]
+            rate = (options or {}).get("_cfr_rate") or video_info["r_frame_rate"]
+            error = cadence_error(file_path, rate, video_info["time_base"])
+            if error:
+                raise VideoProcessingError(error)
+            print(f"[VIDEO VER] Verified {rate} fps CFR")
             print(f"[VIDEO VER] {video_info.get('width')}x{video_info.get('height')} "
                   f"{video_info.get('codec_name')} {video_info.get('pix_fmt')}")
             print(f"[COLOR VER] primaries={video_info.get('color_primaries')} "

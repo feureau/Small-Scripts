@@ -43,12 +43,15 @@ cropping, padding, format conversion, and adding/removing borders.
 import argparse
 import ctypes
 from ctypes import wintypes
+import errno
 import fnmatch
 import glob
 import os
+import shutil
 import signal
 import struct
 import sys
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
@@ -76,7 +79,8 @@ SUPPORTED_INPUT_EXTENSIONS = (
 )
 DEFAULT_OUTPUT_FORMAT = "jpg"
 DEFAULT_QUALITY = 85
-DEFAULT_OUTPUT_SUBFOLDER = "cropped_output"
+DEFAULT_ARCHIVE_SUBFOLDER = "originals"
+LEGACY_OUTPUT_SUBFOLDER = "cropped_output"
 DEFAULT_BORDER_WIDTH = 120
 DEFAULT_BORDER_COLOR = "red"
 
@@ -140,15 +144,34 @@ def center_crop(img, new_w, new_h):
     return img.crop((l, t, l + new_w, t + new_h))
 
 
-def is_valid_input_path(path: Path, cwd: Path, output_dir_name: str, file_patterns: list[str]) -> bool:
+def resize_to_fit(img, width, height):
+    scale = min(width / img.width, height / img.height)
+    size = (max(1, int(img.width * scale)), max(1, int(img.height * scale)))
+    return img.resize(size, RESAMPLING_FILTER)
+
+
+def is_valid_input_path(path: Path, cwd: Path, archive_dir: str, file_patterns: list[str]) -> bool:
     if path.suffix.lower() not in SUPPORTED_INPUT_EXTENSIONS:
         return False
+    archive = Path(archive_dir)
+    if archive.is_absolute():
+        if path.is_relative_to(archive):
+            return False
+    else:
+        # Match both a pooled archive and archives beside nested inputs.
+        for parent in path.parents:
+            if parent.joinpath(*archive.parts) in path.parents:
+                return False
     try:
         rel_path = path.relative_to(cwd)
-        if output_dir_name in rel_path.parts:
-            return False
     except ValueError:
         rel_path = path
+    else:
+        if (
+            archive_dir == DEFAULT_ARCHIVE_SUBFOLDER
+            and LEGACY_OUTPUT_SUBFOLDER in rel_path.parts
+        ):
+            return False
 
     if file_patterns:
         rel_str = str(rel_path)
@@ -171,7 +194,7 @@ def discover_files(args, cwd: Path) -> list[str]:
     else:
         for f in args.files:
             for matched in glob.glob(f, recursive=True):
-                p = Path(matched)
+                p = Path(os.path.abspath(matched))
                 if p.is_file() and is_valid_input_path(p, cwd, args.output_dir, []):
                     files.append(str(p))
     return sorted(set(files))
@@ -408,11 +431,33 @@ def watch_directory_events(watch_dir: Path):
 # --- Core Processing ---
 
 
-def process_image(path_str, output_dir, args, border_color, border_width):
-    """
-    Returns a tuple: (Success_Bool, Message_String)
-    We do NOT print inside here to avoid scrambled text in multiprocessing.
-    """
+def archive_original(path, archive_dir):
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = archive_dir / path.name
+    index = 1
+    while True:
+        try:
+            archive_path.touch(exist_ok=False)
+            break
+        except FileExistsError:
+            archive_path = archive_dir / f"{path.stem}_{index}{path.suffix}"
+            index += 1
+
+    try:
+        try:
+            path.replace(archive_path)
+        except OSError as e:
+            if e.errno != errno.EXDEV:
+                raise
+            shutil.move(path, archive_path)
+    except OSError:
+        archive_path.unlink()
+        raise
+    return archive_path
+
+
+def process_image(path_str, archive_dir, args, border_color, border_width):
+    """Return the saved path and stat on success, along with a status message."""
     path = Path(path_str)
 
     try:
@@ -433,7 +478,7 @@ def process_image(path_str, output_dir, args, border_color, border_width):
             img = remove_existing_borders(img, tolerance=args.crop_tolerance)
 
     except Exception as e:
-        return False, f"[Error] {path.name}: Open failed ({e})"
+        return None, f"[Error] {path.name}: Open failed ({e})"
 
     # --- Target sizing ---
     if img.height > img.width:
@@ -459,64 +504,52 @@ def process_image(path_str, output_dir, args, border_color, border_width):
         )
 
     # --- Crop / resize to target ---
-    if args.fit and border_color:
+    if border_color:
         inner_w = target_w - (2 * border_width)
         inner_h = target_h - (2 * border_width)
-        if inner_w > 0 and inner_h > 0:
-            scale = min(inner_w / img.width, inner_h / img.height)
-            new_w = int(img.width * scale)
-            new_h = int(img.height * scale)
-            img = img.resize((new_w, new_h), RESAMPLING_FILTER)
+        if inner_w <= 0 or inner_h <= 0:
+            return None, (
+                f"[Error] {path.name}: A {border_width}px border leaves no room "
+                f"for the image on a {target_w}x{target_h} canvas."
+            )
+        img = resize_to_fit(img, inner_w, inner_h)
     elif args.fit:
-        scale = min(target_w / img.width, target_h / img.height)
-        new_w = int(img.width * scale)
-        new_h = int(img.height * scale)
-        img = img.resize((new_w, new_h), RESAMPLING_FILTER)
+        img = resize_to_fit(img, target_w, target_h)
     else:
         img = ImageOps.fit(img, (target_w, target_h), RESAMPLING_FILTER)
+
+    edit_w, edit_h = img.size if border_color else (target_w, target_h)
 
     # --- Crop Percent ---
     if args.crop_percent:
         scale = args.crop_percent / 100.0
-        img = center_crop(img, int(target_w * scale), int(target_h * scale))
+        img = center_crop(
+            img, max(1, int(edit_w * scale)), max(1, int(edit_h * scale))
+        )
 
     # --- Zoom Percent ---
     if args.zoom_percent:
         scale = args.zoom_percent / 100.0
-        cropped = center_crop(img, int(target_w * scale), int(target_h * scale))
-        img = cropped.resize((target_w, target_h), RESAMPLING_FILTER)
+        cropped = center_crop(
+            img, max(1, int(edit_w * scale)), max(1, int(edit_h * scale))
+        )
+        img = cropped.resize((edit_w, edit_h), RESAMPLING_FILTER)
 
     # --- Scale Percent ---
     if args.scale_percent:
         scale = args.scale_percent / 100.0
-        new_w = int(img.width * scale)
-        new_h = int(img.height * scale)
+        new_w = max(1, int(img.width * scale))
+        new_h = max(1, int(img.height * scale))
         img = img.resize((new_w, new_h), RESAMPLING_FILTER)
 
     # --- Border ---
     final = img
     if border_color:
-        try:
-            tw, th = target_w, target_h
-            iw = tw - (2 * border_width)
-            ih = th - (2 * border_width)
-            if iw > 0 and ih > 0:
-                canvas = Image.new(img.mode, (tw, th), border_color)
-                if args.fit:
-                    content = img
-                    px = (tw - content.width) // 2
-                    py = (th - content.height) // 2
-                else:
-                    content = ImageOps.fit(img, (iw, ih), RESAMPLING_FILTER)
-                    px = (tw - content.width) // 2
-                    py = (th - content.height) // 2
-                if content.mode in ("RGBA", "LA"):
-                    canvas.paste(content, (px, py), content)
-                else:
-                    canvas.paste(content, (px, py))
-                final = canvas
-        except Exception:
-            pass
+        if img.width > inner_w or img.height > inner_h:
+            img = resize_to_fit(img, inner_w, inner_h)
+        final = Image.new(img.mode, (target_w, target_h), border_color)
+        offset = ((target_w - img.width) // 2, (target_h - img.height) // 2)
+        final.paste(img, offset, img if img.mode == "RGBA" else None)
 
     # --- Save ---
     out_fmt = args.output_format.upper()
@@ -535,19 +568,38 @@ def process_image(path_str, output_dir, args, border_color, border_width):
         bg.paste(final, mask=final.split()[-1] if final.mode == "RGBA" else None)
         final = bg
 
-    output_dir.mkdir(parents=True, exist_ok=True)
-    out_path = output_dir / f"{path.stem}{args.suffix}.{out_ext}"
+    out_path = path.with_name(f"{path.stem}{args.suffix}.{out_ext}")
 
     try:
-        final.save(out_path, format=out_fmt, **opts)
+        with tempfile.TemporaryDirectory(dir=path.parent) as temp_dir:
+            staged = Path(temp_dir) / "crop.tmp"
+            final.save(staged, format=out_fmt, **opts)
+            stat = staged.stat()
+
+            # Reserve a new destination without overwriting an existing image.
+            reserved_output = out_path != path
+            if reserved_output:
+                out_path.touch(exist_ok=False)
+            try:
+                archive_path = archive_original(path, archive_dir)
+                try:
+                    staged.replace(out_path)
+                except OSError:
+                    shutil.move(archive_path, path)
+                    raise
+            except OSError:
+                if reserved_output:
+                    out_path.unlink(missing_ok=True)
+                raise
+
         # Calculate relative path for cleaner display
         try:
             display_path = out_path.relative_to(Path.cwd())
         except ValueError:
             display_path = out_path.name
-        return True, f"[OK] {path.name} -> {display_path}"
+        return (out_path, stat), f"[OK] {path.name} -> {display_path}"
     except Exception as e:
-        return False, f"[Error] {path.name}: Save failed ({e})"
+        return None, f"[Error] {path.name}: Save failed ({e})"
 
 
 # --- Main ---
@@ -561,13 +613,13 @@ def main():
     parser.add_argument(
         "-d",
         "--output-dir",
-        default=DEFAULT_OUTPUT_SUBFOLDER,
-        help="Subfolder name for output",
+        default=DEFAULT_ARCHIVE_SUBFOLDER,
+        help="Subfolder for original images",
     )
     parser.add_argument(
         "--pool",
         action="store_true",
-        help="Flatten all outputs to one single directory",
+        help="Move all originals to one directory under the working directory",
     )
 
     parser.add_argument(
@@ -600,13 +652,13 @@ def main():
         "-R",
         "--remove-borders",
         action="store_true",
-        help="Automatically crop out existing borders (enabled by default with -b)",
+        help="Automatically crop out existing borders",
     )
     border_mgmt.add_argument(
         "-K",
         "--keep-borders",
         action="store_true",
-        help="Disable automatic border removal when using -b",
+        help="Keep existing borders",
     )
 
     parser.add_argument(
@@ -621,7 +673,8 @@ def main():
         "--border",
         nargs="?",
         const=DEFAULT_BORDER_COLOR,
-        help="Border spec: COLOR or COLOR:WIDTH (e.g. black or #ffffff:40). If value omitted, defaults to black.",
+        help=f"Fit the full image inside a frame. Use COLOR or COLOR:WIDTH "
+        f"(e.g. black or #ffffff:40). If color is omitted, use {DEFAULT_BORDER_COLOR}.",
     )
 
     dim = parser.add_argument_group("Dimensions")
@@ -655,9 +708,6 @@ def main():
     ):
         args.files.insert(0, args.border)
         args.border = DEFAULT_BORDER_COLOR
-
-    if args.border and not args.keep_borders:
-        args.remove_borders = True
 
     # --- Validation ---
     if args.crop_percent and args.zoom_percent:
@@ -713,7 +763,7 @@ def main():
 
     # --- Files ---
     cwd = Path.cwd()
-    global_out = cwd / args.output_dir
+    global_archive = cwd / args.output_dir
     files = discover_files(args, cwd)
 
     if not files and not args.watch:
@@ -723,6 +773,14 @@ def main():
     ok_count = 0
     total_count = 0
     processed_signatures = {}
+
+    def record_output(output):
+        path, stat = output
+        processed_signatures[path] = (
+            stat.st_mtime_ns,
+            stat.st_size,
+            time.monotonic(),
+        )
 
     # --- Multiprocessing Execution ---
     executor = ProcessPoolExecutor(
@@ -739,26 +797,27 @@ def main():
                 p = Path(f)
                 try:
                     st = p.stat()
-                    processed_signatures[p.resolve()] = (
+                    processed_signatures[p] = (
                         st.st_mtime_ns,
                         st.st_size,
                         now_init,
                     )
                 except OSError:
                     pass
-                out_dir = global_out if args.pool else p.parent / args.output_dir
+                archive_dir = global_archive if args.pool else p.parent / args.output_dir
                 futures.append(
                     executor.submit(
-                        process_image, f, out_dir, args, border_color, border_width
+                        process_image, f, archive_dir, args, border_color, border_width
                     )
                 )
 
             for future in as_completed(futures):
-                success, message = future.result()
+                output, message = future.result()
                 print(message, flush=True)
                 total_count += 1
-                if success:
+                if output:
                     ok_count += 1
+                    record_output(output)
 
             if not args.watch:
                 print(f"\nDone. {ok_count}/{len(files)} successful.")
@@ -779,27 +838,26 @@ def main():
                         if not wait_until_file_ready(p):
                             continue
                         try:
-                            resolved = p.resolve()
                             st = p.stat()
                         except OSError:
                             continue
 
                         now = time.monotonic()
-                        prev = processed_signatures.get(resolved)
+                        prev = processed_signatures.get(p)
                         if prev is not None:
                             prev_mtime, prev_size, prev_time = prev
                             if prev_mtime == st.st_mtime_ns and prev_size == st.st_size:
                                 continue
                             # Ignore post-save metadata/ADS timestamp updates when size is unchanged
                             if prev_size == st.st_size and (now - prev_time) < 3.0:
-                                processed_signatures[resolved] = (
+                                processed_signatures[p] = (
                                     st.st_mtime_ns,
                                     st.st_size,
                                     now,
                                 )
                                 continue
 
-                        processed_signatures[resolved] = (
+                        processed_signatures[p] = (
                             st.st_mtime_ns,
                             st.st_size,
                             now,
@@ -809,8 +867,8 @@ def main():
                     if batch:
                         futures = []
                         for p in batch:
-                            out_dir = (
-                                global_out
+                            archive_dir = (
+                                global_archive
                                 if args.pool
                                 else p.parent / args.output_dir
                             )
@@ -818,18 +876,19 @@ def main():
                                 executor.submit(
                                     process_image,
                                     str(p),
-                                    out_dir,
+                                    archive_dir,
                                     args,
                                     border_color,
                                     border_width,
                                 )
                             )
                         for future in as_completed(futures):
-                            success, message = future.result()
+                            output, message = future.result()
                             print(message, flush=True)
                             total_count += 1
-                            if success:
+                            if output:
                                 ok_count += 1
+                                record_output(output)
             except KeyboardInterrupt:
                 print(
                     f"\nStopped watching. {ok_count}/{total_count} total processed."

@@ -2,8 +2,8 @@
 SCRIPT: iaupload.py
 PURPOSE: Internet Archive (archive.org) Smart Uploader & Syncer
 AUTHOR: Assistant (AI)
-DATE: 2026-11-20
-VERSION: 6.63 (Rate-Limit Resilience, System File Filtering & Batch Status Fix)
+DATE: 2026-11-24
+VERSION: 6.64 (Atomic/Progress Bundling, Tree Bundles for build/dist, Font Bundles)
 
 ================================================================================
 DOCUMENTATION & UPDATE POLICY
@@ -39,6 +39,28 @@ ARCHITECTURE & DESIGN RATIONALE
 ================================================================================
 CHANGE LOG
 ================================================================================
+[2026-11-24] VERSION 6.64 UPDATE
+   - ADDED: "fonts" group (.woff, .woff2, .ttf, .otf, .eot, .ico) to
+            BUNDLE_GROUPS and _STORED_GROUPS = {"images", "fonts"} so
+            already-compressed image/font files bundle via ZIP_STORED.
+   - ADDED: Expanded DIR_BUNDLE_NAMES to include "build", "dist", and
+            "__pycache__" alongside "node_modules", ".venv", and "venv", plus
+            TREE_BUNDLE_MAX_FILE_MB = 100 so oversized files inside tree
+            directories remain uncovered and upload individually.
+   - FIXED: _is_ignored_path() now ignores *.zip.tmp temporary files so
+            leftover staging zips are never indexed, uploaded, bundled, or
+            split.
+   - FIXED: Added _zip_is_readable(), _prepare_bundle_target(), and
+            _write_zip_atomic() to write bundles to <bundle>.tmp and atomically
+            replace on completion, delete/rebuild corrupt or truncated zips,
+            clean up on Ctrl+C (shutdown_event), and display tqdm progress.
+   - MODIFIED: bundle_dir() and bundle_tree_dirs() now write atomically;
+               bundle_tree_dirs() uses os.walk (pruning .git), ZIP_STORED for
+               fast tree archiving, and live per-tree progress bars.
+   - FIXED: Phase 0a in main() now uses a pruned os.walk skipping .git and
+            DIR_BUNDLE_NAMES instead of a second full rglob pass, and exits
+            cleanly when shutdown_event is set during bundling.
+
 [2026-11-20] VERSION 6.63 UPDATE
    - FIXED: Preflight HEAD requests in IAS3Client.request() return empty
             HTTP 503 bodies, which failed the body-text slowdown check and
@@ -59,8 +81,11 @@ CHANGE LOG
    - FIXED: Batch mode child processes now exit with code 1 when any file
             fails or is cancelled, track and report failed folders, forward
             --parts-per-file and non-default --verify-timeout (180s default),
-            and delete already-synced local folders when --delete-folder-on-success
-            is active.
+   - FIXED: Expanded BUNDLE_GROUPS["texts"] with code/web/config extensions
+            (.js, .mjs, .cjs, .ts, .tsx, .jsx, .css, .scss, .svg, .map, .py,
+            .toml, .vtt, etc.) and added directory-tree bundling for
+            node_modules / .venv / venv into <dir>.zip so thousands of tiny
+            nested files upload as a single archive.
 
 [2026-10-12] VERSION 6.62 UPDATE
    - ADDED: Live individual progress bars for each concurrent multipart upload thread.
@@ -673,14 +698,25 @@ RATE_LIMIT_BACKOFF_MAX = 300          # v6.37: cap 503 wait (s)
 
 BUNDLE_GROUPS = {
     "texts": {
-        ".txt", ".md", ".srt", ".csv", ".json", ".html", ".htm",
-        ".xml", ".yaml", ".yml", ".log", ".rtf", ".ini", ".cfg",
+        ".txt", ".md", ".mdx", ".srt", ".vtt", ".ass", ".ssa",
+        ".csv", ".tsv", ".json", ".jsonc", ".jsonl",
+        ".html", ".htm", ".css", ".scss", ".sass", ".less", ".svg",
+        ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".env",
+        ".log", ".rtf", ".tex", ".sql",
+        ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".map",
+        ".py", ".pyi", ".sh", ".bash", ".ps1", ".bat", ".cmd",
     },
     "images": {
         ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp",
         ".tiff", ".tif",
     },
+    "fonts": {
+        ".woff", ".woff2", ".ttf", ".otf", ".eot", ".ico",
+    },
 }
+DIR_BUNDLE_NAMES = {"node_modules", ".venv", "venv", "build", "dist", "__pycache__"}
+TREE_BUNDLE_MAX_FILE_MB = 100
+_STORED_GROUPS = {"images", "fonts"}
 DEFAULT_BUNDLE_MIN = 3
 DEFAULT_SPLIT_SIZE_STR = "4480M"
 
@@ -713,6 +749,8 @@ def _is_ignored_path(path, root_path=None):
     except Exception:
         parts = path.parts
     if ".git" in parts:
+        return True
+    if path.name.lower().endswith(".zip.tmp"):
         return True
     return _is_ia_system_file(path.name)
 
@@ -1052,6 +1090,69 @@ def do_split(path, size_mb):
     return parts
 
 
+def _zip_is_readable(path):
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            zf.infolist()
+        return True
+    except Exception:
+        return False
+
+
+def _prepare_bundle_target(bundle_path):
+    """v6.64: remove stale .tmp; return True if a VALID bundle already exists (caller skips).
+    A truncated/corrupt bundle (e.g. from an interrupted older run) is deleted so it gets rebuilt."""
+    tmp = bundle_path.with_name(bundle_path.name + ".tmp")
+    if tmp.exists():
+        try:
+            tmp.unlink()
+        except Exception:
+            pass
+    if bundle_path.exists():
+        if _zip_is_readable(bundle_path):
+            return True
+        print(f"  [bundle] {bundle_path.name} is incomplete/corrupt; rebuilding", flush=True)
+        try:
+            bundle_path.unlink()
+        except Exception:
+            return True
+    return False
+
+
+def _write_zip_atomic(bundle_path, entries, compression, desc=None):
+    """v6.64: write entries [(src_path, arcname), ...] to <bundle>.tmp, then os.replace().
+    Shows a tqdm progress bar when desc is given. Ctrl+C (shutdown_event) aborts and
+    removes the temp file, so a partial zip is never left under the final name."""
+    tmp = bundle_path.with_name(bundle_path.name + ".tmp")
+    bar = None
+    try:
+        if desc:
+            bar = tqdm(total=len(entries), desc=desc, unit="file", leave=False, dynamic_ncols=True)
+        with zipfile.ZipFile(tmp, "w", compression, allowZip64=True) as zf:
+            for src, arc in entries:
+                if shutdown_event.is_set():
+                    raise RuntimeError("Cancelled by user")
+                zf.write(src, arcname=arc)
+                if bar is not None:
+                    bar.update(1)
+        if bar is not None:
+            bar.close()
+            bar = None
+        os.replace(tmp, bundle_path)
+    except BaseException:
+        if bar is not None:
+            try:
+                bar.close()
+            except Exception:
+                pass
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+        raise
+
+
 def bundle_dir(directory, min_files=DEFAULT_BUNDLE_MIN):
     created = []
     try:
@@ -1060,7 +1161,7 @@ def bundle_dir(directory, min_files=DEFAULT_BUNDLE_MIN):
         return created
     for group_name, exts in BUNDLE_GROUPS.items():
         bundle_path = directory / f"{group_name}.zip"
-        if bundle_path.exists():
+        if _prepare_bundle_target(bundle_path):
             continue
         candidates = []
         for f in files:
@@ -1078,16 +1179,11 @@ def bundle_dir(directory, min_files=DEFAULT_BUNDLE_MIN):
         if len(candidates) < min_files:
             continue
         try:
-            with zipfile.ZipFile(bundle_path, "w",
-                                 zipfile.ZIP_DEFLATED) as zf:
-                for f in sorted(candidates, key=lambda x: x.name):
-                    zf.write(f, arcname=f.name)
+            compression = zipfile.ZIP_STORED if group_name in _STORED_GROUPS else zipfile.ZIP_DEFLATED
+            entries = [(f, f.name) for f in sorted(candidates, key=lambda x: x.name)]
+            _write_zip_atomic(bundle_path, entries, compression)
         except Exception as e:
             print(f"  [bundle] Failed to write {bundle_path.name}: {e}")
-            try:
-                bundle_path.unlink()
-            except Exception:
-                pass
             continue
         created.append((bundle_path, [f.name for f in candidates]))
     return created
@@ -1159,6 +1255,110 @@ def _is_covered_by_bundle(p, sibling_names):
     return False
 
 
+def _is_inside_dir_bundle(path, root_path):
+    """Return True if `path` is inside any directory listed in DIR_BUNDLE_NAMES."""
+    try:
+        parts = path.relative_to(root_path).parts
+    except Exception:
+        parts = path.parts
+    for part in parts[:-1]:
+        if part in DIR_BUNDLE_NAMES:
+            return True
+    return False
+
+
+def bundle_tree_dirs(root_path, min_files=DEFAULT_BUNDLE_MIN):
+    """
+    Zip entire dependency/small-file trees (e.g., node_modules, .venv, venv,
+    build, dist, __pycache__) into `<dir>.zip` in their parent folder so
+    thousands of tiny nested files upload as a single archive.
+    """
+    created = []
+    candidates_dirs = []
+    try:
+        for dirpath, dirnames, _filenames in os.walk(root_path):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            matched = [d for d in dirnames if d in DIR_BUNDLE_NAMES]
+            for d in sorted(matched):
+                candidates_dirs.append(Path(dirpath) / d)
+            if matched:
+                dirnames[:] = [d for d in dirnames if d not in DIR_BUNDLE_NAMES]
+    except Exception:
+        return created
+
+    max_file_bytes = TREE_BUNDLE_MAX_FILE_MB * 1024 * 1024
+    for target_dir in sorted(candidates_dirs):
+        if shutdown_event.is_set():
+            break
+        bundle_path = target_dir.parent / f"{target_dir.name}.zip"
+        if _prepare_bundle_target(bundle_path):
+            continue
+        if shutdown_event.is_set():
+            break
+        rel = target_dir.relative_to(root_path)
+        print(f"  [bundle] scanning {rel} ...", flush=True)
+        files = []
+        for dirpath, dirnames, filenames in os.walk(target_dir):
+            dirnames[:] = [d for d in dirnames if d != ".git"]
+            if shutdown_event.is_set():
+                break
+            dp = Path(dirpath)
+            for fname in filenames:
+                p = dp / fname
+                if _is_ignored_path(p, root_path):
+                    continue
+                if fname.endswith(".iaupload.json") or fname.endswith(".iaupload.json.tmp"):
+                    continue
+                if fname.endswith(".zip.meta.json"):
+                    continue
+                try:
+                    if p.stat().st_size >= max_file_bytes:
+                        continue
+                except Exception:
+                    continue
+                files.append(p)
+        if shutdown_event.is_set():
+            break
+        if len(files) < min_files:
+            continue
+        entries = [(p, p.relative_to(target_dir.parent).as_posix()) for p in sorted(files)]
+        try:
+            _write_zip_atomic(
+                bundle_path,
+                entries,
+                zipfile.ZIP_STORED,
+                desc=f"  zipping {rel}",
+            )
+        except Exception as e:
+            print(f"  [bundle] Failed to write {bundle_path.name}: {e}")
+            continue
+        created.append((bundle_path, len(entries)))
+    return created
+
+
+def _is_covered_by_dir_bundle(p, root_path):
+    """Return True if `p` is stored unchanged inside a parent `<dir>.zip`."""
+    try:
+        cur = p.parent
+        while cur != root_path and root_path in cur.parents:
+            if cur.name in DIR_BUNDLE_NAMES:
+                bundle_path = cur.parent / f"{cur.name}.zip"
+                if bundle_path.is_file():
+                    members = _get_bundle_members(bundle_path)
+                    rel_key = p.relative_to(cur.parent).as_posix()
+                    entry = members.get(rel_key)
+                    if entry is not None:
+                        try:
+                            if p.stat().st_size == entry[0]:
+                                return True
+                        except Exception:
+                            pass
+            cur = cur.parent
+    except Exception:
+        pass
+    return False
+
+
 def _is_covered_by_split(p, sibling_names):
     # v6.58: new scheme keys on the full filename.
     new_stem = split_stem_for(p)
@@ -1219,6 +1419,33 @@ def build_cleanup_plan(folder_path):
                         plan.setdefault(sib, set()).add(bundle_rel)
     except Exception as e:
         vlog(f"  build_cleanup_plan: bundle scan failed: {e}")
+    try:
+        for dname in DIR_BUNDLE_NAMES:
+            for bundle in folder_path.rglob(f"{dname}.zip"):
+                if not bundle.is_file():
+                    continue
+                target_dir = bundle.parent / dname
+                if not target_dir.is_dir():
+                    continue
+                try:
+                    bundle_rel = str(bundle.relative_to(folder_path))
+                except Exception:
+                    continue
+                members = _get_bundle_members(bundle)
+                for f in target_dir.rglob("*"):
+                    if not f.is_file():
+                        continue
+                    rel_key = f.relative_to(bundle.parent).as_posix()
+                    entry = members.get(rel_key)
+                    if entry is None:
+                        continue
+                    try:
+                        if f.stat().st_size == entry[0] and _file_crc32(f) == entry[1]:
+                            plan.setdefault(f, set()).add(bundle_rel)
+                    except Exception:
+                        pass
+    except Exception as e:
+        vlog(f"  build_cleanup_plan: dir-bundle scan failed: {e}")
     try:
         for meta in folder_path.rglob("*.zip.meta.json"):
             if not meta.is_file():
@@ -4419,7 +4646,7 @@ def main():
 
     max_workers = args.threads
 
-    print(f"--- Archive.org Smart Uploader (iaupload v6.63) ---")
+    print(f"--- Archive.org Smart Uploader (iaupload v6.64) ---")
     print(f"--- Threads: {max_workers} ---")
     print(f"--- Max in-flight requests: {getattr(args, 'max_inflight', DEFAULT_MAX_INFLIGHT)} ---")
     print(f"--- Max request rate: {getattr(args, 'max_rpm', DEFAULT_MAX_RPM)} req/min ---")
@@ -4464,7 +4691,7 @@ def main():
     if args.no_zip:
         print(f"--- Bundling: OFF (--no-zip) ---")
     else:
-        print(f"--- Bundling: ON  (texts/images, min {args.bundle_min} files/group) ---")
+        print(f"--- Bundling: ON  (texts/images/fonts + node_modules/build/dist trees, min {args.bundle_min} files/group) ---")
     if not args.split:
         print(f"--- Splitting: OFF (use --split to enable) ---")
     else:
@@ -4712,12 +4939,20 @@ def main():
         if not args.no_zip:
             print("\n--- PHASE 0a: Bundling small files ---")
             try:
-                dirs = set()
-                for f in folder_path.rglob("*"):
-                    if f.is_file() and not _is_ignored_path(f, folder_path):
-                        dirs.add(f.parent)
                 made_total = 0
+                tree_created = bundle_tree_dirs(folder_path, min_files=args.bundle_min)
+                for bundle_path, n_files in tree_created:
+                    rel = bundle_path.relative_to(folder_path)
+                    print(f"  [bundle] {rel}  ({n_files} files)")
+                    made_total += 1
+                dirs = set()
+                for dirpath, dirnames, filenames in os.walk(folder_path):
+                    dirnames[:] = [d for d in dirnames if d != ".git" and d not in DIR_BUNDLE_NAMES]
+                    if filenames:
+                        dirs.add(Path(dirpath))
                 for d in sorted(dirs):
+                    if shutdown_event.is_set():
+                        break
                     created = bundle_dir(d, min_files=args.bundle_min)
                     for bundle_path, srcs in created:
                         rel = bundle_path.relative_to(folder_path)
@@ -4729,6 +4964,9 @@ def main():
                     print(f"  Created {made_total} bundle(s).")
             except Exception as e_b:
                 print(f"  Bundling error (continuing): {e_b}")
+            if shutdown_event.is_set():
+                print("\nCancelled during bundling. Partial bundles were discarded; re-run to continue.")
+                sys.exit(1)
 
         try:
             _split_size_mb = parse_size_mb(args.split_size)
@@ -4891,6 +5129,8 @@ def main():
             if p.name.endswith(".zip.meta.json"):
                 continue
             siblings = _names_in_dir(p.parent)
+            if _is_covered_by_dir_bundle(p, folder_path):
+                continue
             if _is_covered_by_bundle(p, siblings):
                 continue
             if _is_covered_by_split(p, siblings):

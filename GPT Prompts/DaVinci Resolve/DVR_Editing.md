@@ -33,7 +33,9 @@ I have raw talking-head / video-essay recordings in DaVinci Resolve Studio (mult
 
 ### PHASE 1: MULTI-CLIP WORD TRANSCRIPTION & WAVEFORM BOUNDARY ANALYSIS
 
-> **CRITICAL**: Do NOT rely solely on `.srt` sidecar files in `v/` for cut points—those sidecars only have coarse multi-second subtitle chunk boundaries, not word-level timestamps. Always use word-level timestamps refined by actual audio waveform energy.
+> **CRITICAL — SIDECAR `.srt` ROLE & STRICT BAN ON FULL-FILE WHISPER**:
+> 1. Never use `*-Rec.srt` sidecar timestamps directly as frame cut points (they are coarse rolling blocks), **HOWEVER whenever `*-Rec.srt` sidecars exist, cross-diffing their text against `whisper_words_cache.json` is MANDATORY**—live rolling captions never deduplicate across restarts, so they expose every repeated false start that Whisper might collapse.
+> 2. **NEVER run `faster-whisper` on a full `.wav` file or `> 10.0s` speech window**: Whisper's 30-second sequence decoder silently deduplicates back-to-back retakes inside the same buffer and bridges them with `2.5s–10s` "stretched" word timestamps.
 
 1. **Extract Clean Vocal Stream (`0:a:0` or target raw vocal stream `0:a:4` / `0:a:5`) per Source `.mkv` Using Constant Linear Gain**:
    - Each OBS `.mkv` recording contains 6 multi-channel audio streams (`36` channels total), where stream `0:a:0` carries the full-volume (`~ -18 dB`) vocal mix and streams `0:a:4` / `0:a:5` carry the raw mono tracks mapped to `A5 (Vocal 1)` and `A6 (Vocal 2)`.
@@ -43,8 +45,10 @@ I have raw talking-head / video-essay recordings in DaVinci Resolve Studio (mult
      ```
    - Never apply `lowpass=f=3500` during speech-boundary analysis; use a **high-pass-only filter (`highpass=f=120`, NO low-pass)** so `3.5–10 kHz` fricatives and trailing plosives/sibilants (`/s/`, `/ts/`, `/t/`, `/k/`, `/f/`, `/th/`) retain full energy.
 
-2. **Word-Level Transcription (`faster-whisper`)**:
-   - Run `faster-whisper` (prefer **`medium.en` or `large-v3-turbo`** on CUDA `float16`, falling back to `base.en` only if constrained) with `word_timestamps=True`, `vad_filter=False`, and `condition_on_previous_text=False` on RMS-chunked speech windows (`0.25s` silence padding) and cache results to `<v_dir>/whisper_words_cache.json`.
+2. **Isolated `<= 10.0s` RMS-Chunked Word Transcription (`faster-whisper`)**:
+   - Run long-running probing and `faster-whisper` Python scripts with `python -u` (unbuffered stdout) so progress streams live.
+   - Detect active speech chunks on the `5 ms` high-pass RMS curve (`th_core`) and **recursively split any chunk `> 10.0s`** at its deepest internal `5 ms` RMS valley (`>= 80 ms` dip, `>= 2.5s` from chunk edges) before transcription so back-to-back restarts never share a single Whisper window.
+   - Transcribe each `<= 10.0s` chunk individually as an isolated PCM slice (`+0.25s` zero-silence pad) using `faster-whisper` (prefer **`medium.en` or `large-v3-turbo`** on CUDA `float16`, falling back to `base.en` only if constrained) with `word_timestamps=True`, `vad_filter=False`, `condition_on_previous_text=False`, `repetition_penalty=1.0`, and `no_repeat_ngram_size=0` (never suppressing spoken repeats), auto-loading any `*_whisper_fixes.json` co-located with the reference media library if present, and caching results to `<v_dir>/whisper_words_cache.json`.
    - Capture every spoken word `[word, start_sec, end_sec, probability]` for every `.mkv` clip, rounding outward (`floor(start_sec * src_fps)`, `ceil(end_sec * src_fps)`).
 
 3. **Full-Band `5 ms` Hysteresis Edge Snapping & Seed-to-Valley Split Alignment (Anti-Clipping Protection)**:
@@ -57,21 +61,31 @@ I have raw talking-head / video-essay recordings in DaVinci Resolve Studio (mult
 
 ### PHASE 2: SCRIPT-ANCHORED TAKE SELECTION & SNAPPY ESSAY PACING
 
-1. **Retake & False-Start Pruning (While Preserving Improv)**:
+1. **Retake & False-Start Pruning (Sidecar Cross-Diff, Stretched-Word / Ghost-Speech Scan & Burst-Mapped `.wav` Cuts)**:
    - Align the transcribed speech segments across all chronological `.mkv` files (`Rec 1` .. `Rec N`) against the narrative flow of `* - monologue.txt`.
-   - **Chronological Winner Rule**: Whenever a sentence, clause, or improvised thought is attempted multiple times (whether across consecutive `.mkv` files like a short aborted clip followed by a full clip, or repeated inside the same `.mkv` file after a stumble), **discard all earlier false starts/partial attempts and keep ONLY the final, complete, fluent delivery**.
+   - **Chronological Winner Rule**: Whenever a sentence, clause, or improvised thought is attempted multiple times (whether across consecutive `.mkv` files or repeated inside the same `.mkv` file after a stumble), **discard all earlier false starts/partial attempts and keep ONLY the final, complete, fluent delivery**.
+   - **Mandatory Raw Sidecar `.srt` Cross-Diff (Whenever `*-Rec.srt` Exists)**: Compare aligned `15s` windows of any raw `*-Rec.srt` against `whisper_words_cache.json` and flag every window where `*-Rec.srt` has repeated 2+ word prefixes/clauses or `>= 3` extra words as a hidden retake cluster.
+   - **Stretched-Word & Ghost-Speech Invariant Scanner (Hard Gate)**:
+     - Flag any word inside a candidate kept segment with **`word_dur > 1.25s`** (or **`> 0.90s`** on `<= 4`-char function words `a`, `an`, `the`, `to`, `in`, `at`, `and`, `but`, `for`, `of`, `he`, `she`, `it`).
+     - Subtract non-stretched word spans (`word_dur <= 1.25s`, `±80 ms` pad) from the `5 ms` active-speech mask (`rms_db > th_core` for `>= 120 ms`) inside each candidate segment and flag any uncovered **"ghost speech" island `>= 180 ms`**.
+   - **Cross-Event Tail-vs-Head Overlap & Dangling-Tail Guard**: For every consecutive pair `(E_i, E_{i+1})`, normalize the final `1–15` words of `E_i` and opening `1–15` words of `E_{i+1}`. Reject any leaked aborted restart where `E_i` ends with `1+` words repeating the opening prefix of `E_{i+1}` (including single dangling starters like `"maybe"`, `"because"`, `"so"`, `"and"`, `"now"`, or any `>= 2`-word fuzzy overlap `>= 0.70`), or where `E_i` ends on an incomplete/dangling clause rather than finishing a script sentence/clause; trim `E_i` back to the `5 ms` RMS valley *before* the aborted start.
+   - **Numbered Acoustic Burst Map for `.wav` Retake Resolution**: Never place `startFrame`/`endFrame` inside a multi-take cluster from distorted Whisper word timestamps. Export each flagged retake/anomaly window as a `.wav`, segment it at internal `5 ms` RMS valleys (`>= 100 ms` dip), print a **Numbered Acoustic Burst Map** (`Burst #k: wav +s..+e -> src abs_s..abs_e`), listen via `read_file`, and cut **strictly on verified `Burst #k` valley bounds**.
    - **What to Cut vs. Keep**:
      - **CUT**: Aborted mid-sentence false starts, stumbles, explicit self-corrections/meta-talk (`"wait"`, `"let me retry that"`, `"what do you want to do"`), mic checks, coughs, throat-clearing, and trailing post-take sighs.
      - **KEEP**: Any fluent, completed sentence or riff—even if it does **not** appear in `* - monologue.txt` (spontaneous improv, ad-libs, and on-the-fly script changes must never be deleted just for being off-script).
 
-2. **Snappy Essay Pacing, Valley-Seeking Padding & Boundary Energy Guard**:
-   - **Dead-Air Removal Threshold (`> 0.35s – 0.50s`)**: Split a take into separate sub-clips whenever an internal pause, hesitation, or silence between sentences/clauses exceeds **`0.40s` (`~10 frames` at 24fps)**.
-   - **Valley-Seeking Drop-Boundary Padding & Standard Handles**:
-     - In open silence gaps, pad with **`8 frames` pre-roll / `12 frames` post-roll** (clamped to silence midpoints) or compact essay handles as requested (`3–8f` pre / `4–12f` post).
-     - When a kept segment borders a rejected retake/stumble, **do not use a fixed `4f`/`5f` clamp**: scan the `5 ms` full-band RMS gap between the kept end and the rejected onset (`2f` safety margin) and place the cut cleanly at the **deepest acoustic valley**.
-   - **Automated Post-Compile Boundary Energy Guard**: Before locking `final_segments`, check full-band RMS across the **`3 frames` immediately outside every cut edge** (`[startFrame - 3, startFrame]` and `[endFrame, endFrame + 3]`): if any outside frame exceeds `th_floor + 6.0 dB` (and is not within `2 frames` of a dropped take's onset), walk outward to the local valley or flag for LLM `.wav` boundary listening. Keep straight audio cuts on `A5`/`A6` without audio micro-fades or crossfades.
-   - **Micro-Gap Coalescing**: If two consecutive kept intervals within the same `.mkv` clip (with no dropped retake between them) are separated by **`≤ 32–48 frames`** (or **`≤ 6 frames`** for strict tight cuts) after padding, merge them into a single continuous sub-clip to avoid jarring micro-jump-cuts.
-   - **Transition Handle Safety**: Whenever possible without including unwanted noise, ensure `startFrame >= 6` and `endFrame <= (clip_total_frames - 7)` so every sub-clip has at least `6 frames` of source handle on both edges for `Smooth Cut` transitions on `V1`.
+2. **Tight Jump-Cut Seam Pacing, Natural Mid-Take Preservation, Valley-Seeking Padding & Seam/Full Audio Audit**:
+   - **Natural Mid-Take Pause Preservation (`<= 1.2s`)**: Leave natural internal pauses inside a clean take intact up to **`1.20s` (`<= 29 frames` at `24 fps`)** when zero dropped retakes, stumbles, or ghost-speech bursts sit between them; split/trim internal hesitations only when a mid-take silence exceeds **`1.20s` (`> 29 frames`)**, and focus aggressive tightening on **cut seams** between takes.
+   - **Tight Jump-Cut Joint Seam Budget (`4–6 frames` / `0.17s–0.25s`) & Valley-Seeking Drop Boundaries**:
+     - **Never allow `startFrame=0` or `endFrame=total_frames` to carry raw recording head/tail silence.** Anchor every `startFrame`/`endFrame` strictly to the first/last spoken word's **`5 ms` hysteresis acoustic onset/offset** (`th_floor`), then pad with compact jump-cut handles: **`2 frames` (`~0.08s`) pre-roll / `2–4 frames` (`~0.08–0.17s`) post-roll** so total dead air across any cut seam (`trail_silence(E_i) + lead_silence(E_{i+1})`) lands at **`4–6 frames` (`0.17s–0.25s`)**.
+     - When a kept segment borders a rejected retake/stumble, **do not use a blind fixed clamp**: scan the `5 ms` full-band RMS gap between the kept end and the rejected onset (`2f` safety margin) and place the cut cleanly at the **deepest acoustic valley**, **capped at `2–3f` pre-roll / `3–4f` post-roll** so drop boundaries never re-introduce dead air.
+   - **Automated Post-Compile Boundary Energy Guard**: Before locking `final_segments`, check full-band RMS across the **`3 frames` immediately outside every cut edge** (`[startFrame - 3, startFrame]` and `[endFrame, endFrame + 3]`): if any outside frame exceeds `th_floor + 6.0 dB` (and is not within `2 frames` of a dropped take's onset), walk outward to the local valley or flag for `.wav` boundary listening. Keep straight audio cuts on `A5`/`A6` without audio micro-fades or crossfades.
+   - **Micro-Gap Coalescing**: If two consecutive kept intervals within the same `.mkv` clip (with **zero** dropped retakes or ghost-speech bursts between them) are separated by **`≤ 29 frames` (`≤ 1.20s`)** after padding, keep them merged as a single continuous sub-clip to preserve natural mid-take cadence and eliminate unnecessary jump cuts.
+   - **Transition Handle Safety**: Whenever possible without including unwanted speech/noise (and while keeping `trail_silence + lead_silence <= 0.30s`), keep `Smooth Cut` handle awareness—only apply `Smooth Cut` (`4–6 frames`) on `V1` where clean visual/audio handles don't leak dropped audio tails (and never use raw silence as dead air).
+   - **Script-Recall, Cross-Event Seam Gate & Seam + Full Master Audio Listen**:
+     - Assert `0` stretched words (`> 1.25s` / `> 0.90s` function words), `0` ghost-speech islands (`>= 180 ms`), `0` cross-event `1–15`-word tail-vs-head overlaps / dangling incomplete-clause tails across `(E_i, E_{i+1})`, **`trail_silence(E_i) + lead_silence(E_{i+1}) <= 0.30s` (`7 frames`)** at every cut seam (`<= 0.45s` / `11 frames` only for explicitly tagged chapter/paragraph beats), `0` unscripted adjacent duplicate words / repeated 2–5 word phrases within `<= 6` words, `0` cues `>= 5.0s` with `< 1.2 words/sec`, and `>= 75%` content-word recall on every sentence of `* - monologue.txt` (unless verified as an intentional rewrite/skip).
+     - Generate **`seam_audit.mp3`** (`2.5s` before $\rightarrow$ `2.5s` after every cut seam with a short separator tone) AND concatenate `final_segments` into sequential **`~90s` mono `.mp3` review chunks** (`assembled_audit_01.mp3` .. `NN.mp3`). Whenever multimodal audio `read_file` is supported, **listen through both `seam_audit.mp3` and all assembled chunks end-to-end** to verify zero repeated tails, zero dead-air seams, and zero stumbles **before** executing Phase 3 `AppendToTimeline`.
+     - **Spoken-Slip Callout (No Franken-Splicing)**: During end-to-end listening, log any fluent on-camera word inversion or accidental slip (e.g., saying `"did reject"` instead of `"didn't reject"`) with exact source `.mkv` timestamp and edited timeline `MM:SS` in the final audit report—without Franken-splicing syllables—so the creator can spot-fix or re-record if desired.
 
 ---
 
@@ -134,9 +148,9 @@ I have raw talking-head / video-essay recordings in DaVinci Resolve Studio (mult
    - Leave **`A6 (Vocal 2)`** clips enabled (`True`) and **`A5 (Vocal 1)`** clips enabled (or disable `A5` clips via `item.SetClipEnabled(False)` if the project uses `Vocal 2` as the solo active mic).
    - Leave `V1`, `A5`, and `A6` unlocked so cuts can be inspected and tweaked before locking them for B-Roll insertion.
 
-3. **Export Assembled Master Timeline `.srt` to `<resolve_proj_dir>/v/` (NEVER Create an `o/` Folder)**:
+3. **Export Assembled Master Timeline `.srt` to `<resolve_proj_dir>/v/` (NEVER Create an `o/` Folder) & Co-Locate Reusable Library Assets**:
    - Automatically generate `<resolve_proj_dir>/v/<timeline_name>.srt` by shifting the kept word timestamps to their exact new timeline-relative positions (`00:00:00,000` to end).
-   - **Strictly NEVER create or write files into an `o/` subfolder**—all recording caches and timeline `.srt` files belong in `<resolve_proj_dir>/v/`. This ensures downstream prompts (**Visuals (`V7`/`V9`)**, **Frame-Accurate B-Roll Creation/Editing**, and **Shorts Chapter Markers**) can immediately read the assembled timeline transcript from `<resolve_proj_dir>/v/`.
+   - **Strictly NEVER create or write files into an `o/` subfolder**—project-specific recording caches and timeline `.srt` files belong in `<resolve_proj_dir>/v/`. However, whenever creating **reusable cross-project reference/library assets** (such as series `broll_transcript_index.json`, `episodes_txt/`, `build_broll_index.py`, `episode_ceilings.json`, or `*_whisper_fixes.json`), **always place them alongside the original reference media files** rather than inside an ephemeral project folder so every future video reuses them cleanly. This ensures downstream prompts (**Visuals (`V7`/`V9`)**, **Frame-Accurate B-Roll Creation/Editing**, and **Shorts Chapter Markers**) can immediately read both the project timeline transcript and the shared reference library caches.
 
 ---
 

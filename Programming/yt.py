@@ -15,7 +15,7 @@ Desktop (Tkinter) tool for two workflows:
 - Bulk updates titles/descriptions/tags/category/language/scheduling/privacy.
 - Uploads local files with title, description, tags, and category as private videos.
 - Previews upload requests without authentication or file movement in Dry Run.
-- Optionally moves files after a successful upload.
+- Leaves videos and sidecars in their original folders.
 - Provides guardrails (blank metadata-file skip, dry-run mode, log persistence).
 - Preserves unspecified metadata during updates and rejects invalid or ambiguous sources.
 
@@ -33,7 +33,7 @@ Desktop (Tkinter) tool for two workflows:
 ### 3) Utility helpers
 - Text normalization for matching; validation for approved metadata payloads.
 - Strict JSON metadata reading with field-presence and source-shape checks.
-- File moving helpers for uploaded/failed organization.
+- Local metadata, subtitle, and thumbnail matching.
 
 ### 4) Data models
 - `VideoData`: existing YouTube video + API metadata cache.
@@ -77,8 +77,9 @@ Notes:
 4. Dry Run previews the file, metadata source, sanitized tags, and request settings;
    no authentication, media upload, API insertion, or file movement occurs.
 5. Actual uploads require authentication and insert the prepared title, description,
-   tags, and category as private (optionally with `publishAt` if set).
-6. Optional file moves into organized `uploaded/...` folders follow upload success.
+   tags, and category as private. With Update Schedule enabled, preview the local times
+   and apply each future slot after YouTube returns the private video ID.
+6. Upload enabled attachments using the returned video ID. Keep source files in place.
 
 ---
 
@@ -164,12 +165,12 @@ Key fields used:
   - missing required preservation data or invalid metadata rejects that item.
   - applies scheduling/visibility/metadata options.
   - supports dry run and blank-file safety skip.
-- `upload_new_videos(service, video_entries, skip_subtitles, move_files=True, *, dry_run=False, legacy_tag_cleanup=False)`:
+- `upload_new_videos(service, video_entries, skip_subtitles, *, dry_run=False, upload_thumbnails=True, ...)`:
   - validates supplied tags through the same helper used by metadata updates.
   - prepares one request body for both execution and preview.
   - Dry Run counts planned uploads separately from successful uploads; no video URL
     is reported for a preview. The full prepared body is available at DEBUG log level.
-  - retains the resumable upload loop and optional post-success file movement.
+  - reports resumable upload progress and sends enabled attachments using the returned video ID.
 
 ---
 
@@ -180,7 +181,7 @@ Key fields used:
 - Network/API exceptions are logged; app continues where possible.
 - Dry Run logs intended updates without calling `videos().update(...)` and previews
   uploads before `MediaFileUpload`, `videos().insert(...)`, or `next_chunk()`.
-- Upload selections, skip-subtitle, move-files, and Dry Run options are captured on
+- Upload selections, thumbnail, subtitle, and Dry Run options are captured on
   the GUI thread; the worker does not read Tk variables for these options.
 - Sidecars contain only title, description, hashtags, and tags. Partial metadata is
   allowed; null, invalid field types, malformed JSON, and timing-export fields are rejected.
@@ -205,8 +206,6 @@ invalid inputs, explicit legacy cleanup, and platform byte/character boundaries.
 
 - `token.json`: OAuth credentials.
 - `yt_manager.log`: optional saved runtime logs.
-- `uploaded/`: successful upload archive.
-- `failed_updates/`: failed update artifacts.
 
 ---
 
@@ -734,23 +733,26 @@ def move_uploaded_files(video_entry, batch_id, upload_success=True):
     return moved_files
 
 
-def find_matching_thumbnail_for_stem(parent_dir: Path, stems: list[str]) -> Path | None:
-    """Find a non-empty thumbnail file in parent_dir matching any candidate stem."""
-    if not parent_dir.is_dir():
-        return None
-    ext_priority = {".jpg": 0, ".jpeg": 1, ".png": 2, ".webp": 3}
-    candidates = [
-        f for f in parent_dir.iterdir()
-        if f.is_file() and f.suffix.lower() in THUMBNAIL_EXTENSIONS and f.stat().st_size > 0
-    ]
+def thumbnail_candidates(parent_dir, stems, *, allow_suffix=False):
+    extensions = (".jpg", ".jpeg", ".png", ".webp")
+    images = sorted(
+        (f for f in parent_dir.iterdir() if f.suffix.lower() in extensions
+         and f.is_file() and f.stat().st_size),
+        key=lambda f: (extensions.index(f.suffix.lower()), f.name.casefold()),
+    )
     for stem in stems:
-        if not stem:
-            continue
-        stem_lower = stem.lower()
-        matching = [f for f in candidates if f.stem.lower() == stem_lower]
-        if matching:
-            matching.sort(key=lambda f: (ext_priority.get(f.suffix.lower(), 99), f.name.lower()))
-            return matching[0]
+        matches = [f for f in images if f.stem.casefold() == stem.casefold()]
+        if matches:
+            return matches
+    if allow_suffix:
+        prefixes = tuple(stems[0].casefold() + separator for separator in "-_ ")
+        return [f for f in images if f.stem.casefold().startswith(prefixes)]
+    return []
+
+
+def find_matching_thumbnail_for_stem(parent_dir: Path, stems: list[str]) -> Path | None:
+    if parent_dir.is_dir():
+        return next(iter(thumbnail_candidates(parent_dir, stems)), None)
     return None
 
 
@@ -847,6 +849,12 @@ class VideoData:
 class VideoEntry:
     def __init__(self, filepath, main_json_data=None):
         p = Path(filepath); self.filepath = str(p); self.title = sanitize_for_youtube(p.stem, YOUTUBE_TITLE_MAX_LENGTH); self.description, self.description_source = "", "None"; self.subtitle_path, self.subtitle_source = None, "None"; self.thumbnail_path, self.thumbnail_source = None, "None"; self.tags = []; self.description_file_path = None
+        self.thumbnail_choices = []
+        self.thumbnail_source = "No thumbnail found"
+        self.scheduled_at = None
+        self.uploaded_video_id = None
+        self.uploaded_attachments = set()
+        self.upload_result = ""
         self.metadata_error = None
         try:
             data = match_main_json(main_json_data, filename=p.name)
@@ -868,16 +876,26 @@ class VideoEntry:
             self.metadata_error = str(error)
             logger.error("Metadata error for '%s': %s", p.name, error)
         try:
-            for pattern in SUBTITLE_PATTERNS:
-                found_subs = list(p.parent.glob(f"{p.stem}*.srt"))
-                if found_subs: sub_file = found_subs[0]; logger.info(f"Found matching subtitle file '{sub_file.name}' for video '{p.name}'."); self.subtitle_path = str(sub_file); self.subtitle_source = sub_file.name; break
+            exact_sub = p.with_suffix(".srt")
+            found_subs = [exact_sub] if exact_sub.is_file() else sorted(
+                f for f in p.parent.iterdir() if f.is_file() and f.suffix.lower() == ".srt"
+                and f.stem.casefold().startswith(p.stem.casefold())
+            )
+            if found_subs:
+                sub_file = found_subs[0]
+                self.subtitle_path = str(sub_file)
+                self.subtitle_source = sub_file.name
+                logger.info("Found matching subtitle file '%s' for video '%s'.", sub_file.name, p.name)
         except Exception as e: logger.error(f"Error searching for subtitle file for '{p.name}': {e}")
         try:
             candidate_stems = [p.stem]
             if self.description_file_path:
                 candidate_stems.append(Path(self.description_file_path).stem)
-            thumb_file = find_matching_thumbnail_for_stem(p.parent, candidate_stems)
-            if thumb_file:
+            self.thumbnail_choices = thumbnail_candidates(p.parent, candidate_stems, allow_suffix=True)
+            if len(self.thumbnail_choices) > 1:
+                self.thumbnail_source = "Choose thumbnail before upload"
+            elif self.thumbnail_choices:
+                thumb_file = self.thumbnail_choices[0]
                 logger.info(f"Found matching thumbnail file '{thumb_file.name}' for video '{p.name}'.")
                 self.thumbnail_path = str(thumb_file)
                 self.thumbnail_source = thumb_file.name
@@ -892,9 +910,9 @@ class UploadJobOptions:
 
     video_entries: tuple[VideoEntry, ...]
     skip_subtitles: bool
-    move_files: bool = True
     dry_run: bool = False
-    upload_thumbnails: bool = False
+    upload_thumbnails: bool = True
+    notify_subscribers: bool = False
 
 
 def calculate_default_start_time():
@@ -952,7 +970,7 @@ class MainApp:
         sched = ttk.LabelFrame(bottom_frame, text='Scheduling & Visibility', padding=10); sched.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 5))
         meta = ttk.LabelFrame(bottom_frame, text='Metadata', padding=10); meta.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        ttk.Label(sched, text='First Publish:').grid(row=0, column=0, sticky='w')
+        ttk.Label(sched, text='First Publish (local):').grid(row=0, column=0, sticky='w')
         self.start_ent = ttk.Entry(sched, width=20)
         self.start_ent.insert(0, calculate_default_start_time())
         self.start_ent.grid(row=0, column=1, sticky='ew', padx=5, pady=2)
@@ -1013,16 +1031,15 @@ class MainApp:
         self.skip_subs_var = tk.BooleanVar(value=True)
         skip_subs_cb = ttk.Checkbutton(action_frame, text="Skip Subtitle Uploads", variable=self.skip_subs_var)
         skip_subs_cb.pack(side=tk.LEFT, padx=(0, 15))
-        self.upload_thumbnails_var = tk.BooleanVar(value=False)
-        upload_thumbs_cb = ttk.Checkbutton(action_frame, text="Upload Matched Thumbnails", variable=self.upload_thumbnails_var)
-        upload_thumbs_cb.pack(side=tk.LEFT, padx=(0, 15))
-        self.move_files_var = tk.BooleanVar(value=True)
-        move_files_cb = ttk.Checkbutton(action_frame, text="Move files to 'uploaded' folder after success", variable=self.move_files_var)
-        move_files_cb.pack(side=tk.LEFT, padx=(0, 15))
+        self.update_thumbnails_var = tk.BooleanVar(value=False)
+        self.upload_thumbnails_var = tk.BooleanVar(value=True)
+        self.upload_thumbs_cb = ttk.Checkbutton(action_frame, text="Upload Matched Thumbnails", variable=self.upload_thumbnails_var)
+        self.upload_thumbs_cb.pack(side=tk.LEFT, padx=(0, 15))
         self.save_log_var = tk.BooleanVar(value=False)
         save_log_cb = ttk.Checkbutton(action_frame, text="Save log on exit", variable=self.save_log_var)
         save_log_cb.pack(side=tk.LEFT)
         
+        self.upload_progress = ttk.Progressbar(frm, maximum=100)
         self.process_button = ttk.Button(frm, text='PROCESS', command=self.start_processing_thread, state=tk.DISABLED); self.process_button.pack(fill=tk.X, ipady=8, pady=(5, 0)); self.status_bar = ttk.Label(frm, text="Welcome! Authenticate to load existing videos.", relief=tk.SUNKEN, anchor='w'); self.status_bar.pack(fill=tk.X, side=tk.BOTTOM)
     
     def export_data(self):
@@ -1119,12 +1136,14 @@ class MainApp:
         self.start_ent.delete(0, tk.END); self.start_ent.insert(0, new_start_time.strftime('%Y-%m-%d %H:%M'))
 
     def _update_gui_for_mode(self):
+        thumbnail_option = self.upload_thumbnails_var if self.app_mode == "upload" else self.update_thumbnails_var
+        self.upload_thumbs_cb.configure(variable=thumbnail_option)
         self.tree.delete(*self.tree.get_children())
         if self.app_mode == "update":
             self.filter_menubutton.config(state=tk.NORMAL); self.process_button.config(text="PROCESS SELECTED VIDEOS"); self.tree.heading('id_or_path', text='Video ID'); self.tree.heading('title', text='Title'); self.tree.heading('views', text='Views'); self.tree.column('views', width=60); self.tree.heading('likes', text='Likes'); self.tree.column('likes', width=60); self.tree.heading('comments', text='Comments'); self.tree.column('comments', width=70); self.tree.heading('desc_file', text='Description File'); self.tree.heading('sub_file', text='Subtitle File'); self.tree.heading('thumb_file', text='Thumbnail File'); self.tree.heading('status', text='Privacy'); self.tree.heading('publish_at', text='Publish At (UTC)'); self.tree.heading('upload_date', text='Upload Date (UTC)'); self.tree.column('upload_date', width=150); self.vis_cb.config(state=tk.NORMAL); self.rad_private.config(state=tk.NORMAL); self.rad_unlisted.config(state=tk.NORMAL); self.rad_public.config(state=tk.NORMAL)
             self.update_status("UPDATE MODE: Load existing videos or select from list.")
         elif self.app_mode == "upload":
-            self.clear_filters(); self.filter_menubutton.config(state=tk.DISABLED); self.process_button.config(text="UPLOAD SELECTED FILES"); self.tree.heading('id_or_path', text='File Path'); self.tree.heading('title', text='Title'); self.tree.heading('views', text=''); self.tree.heading('likes', text=''); self.tree.heading('comments', text=''); self.tree.heading('desc_file', text='Description Source'); self.tree.heading('sub_file', text=''); self.tree.heading('thumb_file', text='Thumbnail Source'); self.tree.heading('status', text=''); self.tree.heading('publish_at', text=''); self.tree.heading('upload_date', text='Subtitle Source'); self.tree.column('upload_date', width=120)
+            self.clear_filters(); self.filter_menubutton.config(state=tk.DISABLED); self.process_button.config(text="UPLOAD SELECTED FILES"); self.tree.heading('id_or_path', text='File Path'); self.tree.heading('title', text='Title'); self.tree.heading('views', text=''); self.tree.heading('likes', text=''); self.tree.heading('comments', text=''); self.tree.heading('desc_file', text='Description Source'); self.tree.heading('sub_file', text=''); self.tree.heading('thumb_file', text='Thumbnail Source'); self.tree.heading('status', text='Upload result'); self.tree.heading('publish_at', text='Video link'); self.tree.heading('upload_date', text='Subtitle Source'); self.tree.column('upload_date', width=120)
             self.vis_cb.config(state=tk.DISABLED); self.rad_private.config(state=tk.DISABLED); self.rad_unlisted.config(state=tk.DISABLED); self.rad_public.config(state=tk.DISABLED)
             self.update_status("UPLOAD MODE: Load local files or select from list to upload.")
         self._update_ui_states()
@@ -1172,9 +1191,11 @@ class MainApp:
         combo_state = "readonly" if update_meta else tk.DISABLED
         if hasattr(self, 'desc_txt'):
             self.desc_txt.config(state=meta_state)
-        for attr in ('tags_ent', 'recording_date_ent', 'playlist_id_ent', 'allow_embedding_cb', 'notify_subscribers_cb', 'public_stats_cb', 'mfk_no_rb', 'mfk_yes_rb', 'mfk_dc_rb'):
+        for attr in ('tags_ent', 'recording_date_ent', 'playlist_id_ent', 'allow_embedding_cb', 'public_stats_cb', 'mfk_no_rb', 'mfk_yes_rb', 'mfk_dc_rb'):
             if hasattr(self, attr):
                 getattr(self, attr).config(state=meta_state)
+        if hasattr(self, 'notify_subscribers_cb'):
+            self.notify_subscribers_cb.config(state=(tk.NORMAL if update_meta else tk.DISABLED) if self.app_mode == "upload" else tk.DISABLED)
         for attr in ('category_cb', 'metadata_lang_cb', 'audio_lang_cb'):
             if hasattr(self, attr):
                 getattr(self, attr).config(state=combo_state)
@@ -1251,7 +1272,7 @@ class MainApp:
                     except (ValueError, TypeError): pass
                 self.tree.insert('', tk.END, values=(vd.video_id, vd.current_title, vd.view_count, vd.like_count, vd.comment_count, vd.description_filename, vd.subtitle_filename, vd.thumbnail_filename, vd.video_status.get('privacyStatus', 'N/A'), publish_at, upload_date), iid=vd.video_id)
         elif self.app_mode == "upload":
-            for ve in videos_to_display: self.tree.insert('', tk.END, values=(ve.filepath, ve.title, '', '', '', ve.description_source, '', ve.thumbnail_source, '', '', ve.subtitle_source), iid=ve.filepath)
+            for ve in videos_to_display: self.tree.insert('', tk.END, values=(ve.filepath, ve.title, '', '', '', ve.description_source, '', ve.thumbnail_source, ve.upload_result, f'https://youtu.be/{ve.uploaded_video_id}' if ve.uploaded_video_id else '', ve.subtitle_source), iid=ve.filepath)
         self.update_status(f"Displaying {len(videos_to_display)} videos in {self.app_mode.upper()} mode.")
     
     def on_video_select_display_info(self, event):
@@ -1399,7 +1420,9 @@ class MainApp:
                 self.update_status("Error loading Main JSON.")
     
     def gui_load_existing_videos(self):
-        self.app_mode = "update"; self._update_gui_for_mode()
+        self.videos_to_process = []
+        self.app_mode = "update"
+        self._update_gui_for_mode()
         try: max_to_load = int(self.max_videos_var.get())
         except ValueError: max_to_load = 50
         playlist_id = self.playlist_id_entry_var.get().strip()
@@ -1409,14 +1432,19 @@ class MainApp:
         threading.Thread(target=self.run_video_load, args=(max_to_load, playlist_id, load_mode, apply_metadata), daemon=True).start()
     
     def run_video_load(self, max_to_load, playlist_id=None, load_mode="Playlist Only", apply_metadata=True):
-        self.videos_to_process = self.fetch_all_videos_from_api(max_videos_to_fetch=max_to_load, playlist_id=playlist_id, load_mode=load_mode, apply_metadata=apply_metadata)
-        self.root.after(100, self.finish_video_load)
+        videos = self.fetch_all_videos_from_api(max_videos_to_fetch=max_to_load, playlist_id=playlist_id, load_mode=load_mode, apply_metadata=apply_metadata)
+        self.root.after(100, self.finish_video_load, videos)
 
-    def finish_video_load(self):
+    def finish_video_load(self, videos):
+        if getattr(self, "upload_running", False):
+            return
+        self.load_existing_button.config(state=tk.NORMAL)
+        if self.app_mode != "update":
+            return
+        self.videos_to_process = videos
         self.apply_filters()
         self.process_button.config(state=tk.NORMAL)
         self.filter_menubutton.config(state=tk.NORMAL)
-        self.load_existing_button.config(state=tk.NORMAL)
         if getattr(self, 'main_json_data', None):
             self.select_main_json_matches(silent=True)
             matched_count = len(self.tree.selection())
@@ -1425,7 +1453,10 @@ class MainApp:
             self.update_status(f"Loaded {len(self.videos_to_process)} videos.")
     
     def gui_load_files_for_upload(self):
-        self.app_mode = "upload"; self._update_gui_for_mode(); self.videos_to_process = []; logger.info("Scanning for video files to upload...")
+        self.videos_to_process = []
+        self.app_mode = "upload"
+        self._update_gui_for_mode()
+        logger.info("Scanning for video files to upload...")
         for pat in VIDEO_PATTERNS:
             for f in glob.glob(pat):
                 if f not in [v.filepath for v in self.videos_to_process]: self.videos_to_process.append(VideoEntry(f, self.main_json_data if hasattr(self, 'main_json_data') else None))
@@ -1723,6 +1754,87 @@ class MainApp:
             logger.error(f"Error fetching videos: {e}", exc_info=True)
         return list(all_video_data_map.values())
 
+    def choose_thumbnail(self, entry):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Choose thumbnail")
+        dialog.transient(self.root)
+        ttk.Label(dialog, text=entry.title).pack(anchor="w", padx=8, pady=5)
+        names = [path.name for path in entry.thumbnail_choices]
+        choice = ttk.Combobox(dialog, values=names, state="readonly", width=min(130, max(map(len, names))))
+        choice.pack(fill=tk.X, padx=8)
+        selected = None
+
+        def confirm():
+            nonlocal selected
+            if choice.current() >= 0:
+                selected = entry.thumbnail_choices[choice.current()]
+                dialog.destroy()
+
+        ttk.Button(dialog, text="Use selected image", command=confirm).pack(pady=5)
+        dialog.grab_set()
+        self.root.wait_window(dialog)
+        return selected
+
+    def plan_upload_schedule(self, entries, order):
+        start = self.start_ent.get().strip()
+        hours = int(self.interval_hour_var.get())
+        minutes = int(self.interval_minute_var.get())
+        if hours < 0 or not 0 <= minutes < 60:
+            raise ValueError("Use nonnegative hours and minutes between 0 and 59.")
+        settings = (start, hours, minutes, order)
+        selected = set(entries)
+        cached_settings, cached_slots = getattr(self, "_upload_plan", (None, {}))
+        if cached_settings == settings and selected.issubset(cached_slots):
+            slots = {entry: slot for entry, slot in cached_slots.items() if entry in selected}
+        else:
+            try:
+                first = datetime.strptime(start, "%Y-%m-%d %H:%M").astimezone(timezone.utc)
+            except ValueError as exc:
+                raise ValueError("Use YYYY-MM-DD HH:MM in local time.") from exc
+            if order == "Random":
+                random.shuffle(entries)
+            delta = timedelta(hours=hours, minutes=minutes)
+            slots = {entry: first + index * delta for index, entry in enumerate(entries)}
+        now = datetime.now(timezone.utc)
+        if any(slot <= now and not entry.scheduled_at for entry, slot in slots.items()):
+            raise ValueError("Choose a future first publish time for the selected files.")
+        if cached_settings != settings or not selected.issubset(cached_slots):
+            self._upload_plan = (settings, slots)
+        return {entry: entry.scheduled_at or slot for entry, slot in slots.items()}
+
+    def preview_upload_schedule(self, slots, dry_run):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Batch upload schedule")
+        dialog.transient(self.root)
+        frame = ttk.Frame(dialog, padding=8)
+        frame.pack(fill=tk.BOTH, expand=True)
+        listing = ttk.Treeview(frame, columns=("slot", "file"), show="headings",
+                               height=min(16, len(slots)))
+        listing.heading("slot", text="Publish time (local)")
+        listing.heading("file", text="Video file")
+        listing.column("slot", width=220, stretch=False)
+        listing.column("file", width=550)
+        scroll = ttk.Scrollbar(frame, command=listing.yview)
+        listing.configure(yscrollcommand=scroll.set)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        listing.pack(fill=tk.BOTH, expand=True)
+        for entry, slot in slots.items():
+            listing.insert("", tk.END, values=(slot.astimezone().strftime("%Y-%m-%d %H:%M UTC%z"),
+                                                Path(entry.filepath).name))
+        accepted = False
+
+        def proceed():
+            nonlocal accepted
+            accepted = True
+            dialog.destroy()
+
+        ttk.Button(dialog, text="Run dry run" if dry_run else "Start scheduled uploads",
+                   command=proceed).pack(side=tk.RIGHT, padx=8, pady=6)
+        ttk.Button(dialog, text="Cancel", command=dialog.destroy).pack(side=tk.RIGHT)
+        dialog.grab_set()
+        self.root.wait_window(dialog)
+        return accepted
+
     def start_processing_thread(self):
         selected_iids = self.tree.selection()
         if not selected_iids: return self.update_status("Error: No items selected.")
@@ -1744,7 +1856,7 @@ class MainApp:
             displayed = getattr(self, '_displayed_metadata_values', {})
             if description_override == displayed.get('description'): description_override = ''
             if tags_override == displayed.get('tags'): tags_override = ''
-            processing_data = {"videos": selected_videos, "start_time_str": self.start_ent.get(), "interval_hours": int(self.interval_hour_var.get()), "interval_mins": int(self.interval_minute_var.get()), "playlist_id": self.playlist_id_var.get().strip(), "is_dry_run": self.dry_run_var.get(), "update_metadata": getattr(self, 'update_metadata_var', tk.BooleanVar(value=True)).get(), "upload_thumbnails": getattr(self, 'upload_thumbnails_var', tk.BooleanVar(value=False)).get(), "update_schedule": self.update_schedule_var.get(), "remove_schedule": getattr(self, 'remove_schedule_var', tk.BooleanVar(value=False)).get(), "update_visibility": self.update_visibility_var.get(), "visibility_to_set": self.visibility_choice_var.get(), "notify_subscribers": self.notify_subscribers_var.get(), "category_id": self.dynamic_category_map.get(self.category_var.get()) if self.category_var.get() != "Don't Change" else None, "description_override": description_override, "tags_override": tags_override, "metadata_lang_name": self.metadata_lang_var.get(), "audio_lang_name": self.audio_lang_var.get(), "recording_date": self.recording_date_var.get().strip(), "allow_embedding": self.allow_embedding_var.get(), "public_stats_viewable": self.public_stats_var.get(), "made_for_kids": self.made_for_kids_var.get()}
+            processing_data = {"videos": selected_videos, "start_time_str": self.start_ent.get(), "interval_hours": int(self.interval_hour_var.get()), "interval_mins": int(self.interval_minute_var.get()), "playlist_id": self.playlist_id_var.get().strip(), "is_dry_run": self.dry_run_var.get(), "update_metadata": getattr(self, 'update_metadata_var', tk.BooleanVar(value=True)).get(), "upload_thumbnails": self.update_thumbnails_var.get(), "update_schedule": self.update_schedule_var.get(), "remove_schedule": getattr(self, 'remove_schedule_var', tk.BooleanVar(value=False)).get(), "update_visibility": self.update_visibility_var.get(), "visibility_to_set": self.visibility_choice_var.get(), "notify_subscribers": self.notify_subscribers_var.get(), "category_id": self.dynamic_category_map.get(self.category_var.get()) if self.category_var.get() != "Don't Change" else None, "description_override": description_override, "tags_override": tags_override, "metadata_lang_name": self.metadata_lang_var.get(), "audio_lang_name": self.audio_lang_var.get(), "recording_date": self.recording_date_var.get().strip(), "allow_embedding": self.allow_embedding_var.get(), "public_stats_viewable": self.public_stats_var.get(), "made_for_kids": self.made_for_kids_var.get()}
             self.update_status("Updating... Check console."); threading.Thread(target=self.run_update_processing, args=(processing_data,), daemon=True).start()
         elif self.app_mode == "upload":
             selected_videos = []
@@ -1755,16 +1867,52 @@ class MainApp:
                 selected_videos.sort(key=lambda x: Path(x.filepath).name.lower())
             elif order == 'File Name (Desc)':
                 selected_videos.sort(key=lambda x: Path(x.filepath).name.lower(), reverse=True)
-            elif order == 'Random':
+            dry_run = self.dry_run_var.get()
+            slots = {}
+            if self.update_schedule_var.get():
+                try:
+                    slots = self.plan_upload_schedule(selected_videos, order)
+                    if not self.preview_upload_schedule(slots, dry_run):
+                        self.process_button.config(state=tk.NORMAL)
+                        return
+                    if any(slot <= datetime.now(timezone.utc) and not entry.scheduled_at
+                           for entry, slot in slots.items()):
+                        raise ValueError("A publish time passed during preview. Choose a future time.")
+                except (ValueError, OverflowError) as error:
+                    self.update_status(f"Invalid upload schedule: {error}")
+                    self.process_button.config(state=tk.NORMAL)
+                    return
+                selected_videos = list(slots)
+            elif order == "Random":
                 random.shuffle(selected_videos)
+            upload_thumbnails = self.upload_thumbnails_var.get()
+            if upload_thumbnails:
+                for entry in selected_videos:
+                    if len(entry.thumbnail_choices) > 1 and not entry.thumbnail_path:
+                        match = self.choose_thumbnail(entry)
+                        if match is None:
+                            self.process_button.config(state=tk.NORMAL)
+                            self.update_status("Choose a matched thumbnail or uncheck Upload Matched Thumbnails.")
+                            return
+                        entry.thumbnail_path = str(match)
+                        entry.thumbnail_source = match.name
+                        self.tree.set(entry.filepath, "thumb_file", match.name)
+            for entry in selected_videos:
+                slot = slots.get(entry)
+                entry.publishAt = slot.isoformat().replace("+00:00", "Z") if slot else None
             job_options = UploadJobOptions(
                 video_entries=tuple(selected_videos),
                 skip_subtitles=self.skip_subs_var.get(),
-                move_files=self.move_files_var.get(),
-                dry_run=self.dry_run_var.get(),
-                upload_thumbnails=getattr(self, 'upload_thumbnails_var', tk.BooleanVar(value=False)).get(),
+                dry_run=dry_run,
+                upload_thumbnails=upload_thumbnails,
+                notify_subscribers=self.notify_subscribers_var.get(),
             )
-            self.update_status("Previewing uploads... Check console." if job_options.dry_run else "Uploading... Check console.")
+            self.upload_running = True
+            self.upload_progress.configure(value=0)
+            self.upload_progress.pack(fill=tk.X, before=self.process_button)
+            self.update_status(f"Preparing file 1 of {len(selected_videos)} • {Path(selected_videos[0].filepath).name}")
+            for control in (self.load_for_upload_button, self.load_existing_button, self.select_cred_button):
+                control.config(state=tk.DISABLED)
             threading.Thread(target=self.run_upload_processing, args=(job_options,), daemon=True).start()
 
     def _finish_update_ui(self):
@@ -1790,17 +1938,39 @@ class MainApp:
             if self.service is None and not job_options.dry_run:
                 completion_status = "Error: Not authenticated."
                 return
-            upload_new_videos(
+            summary = upload_new_videos(
                 self.service, job_options.video_entries, job_options.skip_subtitles,
-                job_options.move_files, dry_run=job_options.dry_run,
+                dry_run=job_options.dry_run,
                 upload_thumbnails=job_options.upload_thumbnails,
+                notify_subscribers=job_options.notify_subscribers,
+                report=self.report_upload,
             )
+            if not job_options.dry_run:
+                completion_status = summary
         except Exception as e:
             logger.error(f"Overall upload process failed: {e}")
             completion_status = "Upload process failed."
         finally:
-            self.root.after(100, lambda: self.process_button.config(state=tk.NORMAL))
-            self.root.after(100, lambda: self.update_status(completion_status))
+            def finish():
+                self.upload_running = False
+                self.process_button.config(state=tk.NORMAL)
+                self.select_cred_button.config(state=tk.NORMAL)
+                self.load_for_upload_button.config(state=tk.NORMAL)
+                self.load_existing_button.config(state=tk.NORMAL if self.service else tk.DISABLED)
+                self.upload_progress.pack_forget()
+                self.update_status(completion_status)
+            self.root.after(0, finish)
+
+    def report_upload(self, entry, message, percent):
+        result = entry.upload_result
+        link = f"https://youtu.be/{entry.uploaded_video_id}" if entry.uploaded_video_id else ""
+        def refresh():
+            self._set_status_text(message)
+            self.upload_progress.configure(value=percent)
+            if self.tree.exists(entry.filepath):
+                self.tree.set(entry.filepath, "status", result)
+                self.tree.set(entry.filepath, "publish_at", link)
+        self.root.after(0, refresh)
 
     def on_exit(self):
         if self.save_log_var.get():
@@ -1916,20 +2086,59 @@ def update_videos_on_youtube(service, processing_data):
         for fv in failed_videos: logger.error(f"  - {fv}")
     logger.info("------------------------------")
 
-def upload_new_videos(service, video_entries, skip_subtitles, move_files=True, *, dry_run=False, legacy_tag_cleanup=False, upload_thumbnails=False):
+def transfer_video(service, entry, body, notify_subscribers, show):
+    total = Path(entry.filepath).stat().st_size
+    show("Uploading video • 0%")
+    media = MediaFileUpload(entry.filepath, chunksize=4 * 1024 * 1024, resumable=True)
+    try:
+        req = service.videos().insert(part='snippet,status', body=body, media_body=media,
+                                      notifySubscribers=bool(notify_subscribers))
+        resp = None
+        while resp is None:
+            progress, resp = req.next_chunk()
+            if progress is not None:
+                sent = progress.resumable_progress
+                percent = 100 * sent / max(total, 1)
+                show(f"Uploading • {percent:.0f}% • {sent:,} / {total:,} bytes", percent)
+        return resp["id"]
+    finally:
+        media.stream().close()
+
+
+def upload_caption(service, video_id, path, language):
+    media = MediaFileUpload(path, mimetype="application/octet-stream", resumable=False)
+    try:
+        service.captions().insert(
+            part="snippet",
+            body={"snippet": {"videoId": video_id, "language": language, "name": "Subtitles"}},
+            media_body=media,
+        ).execute()
+    finally:
+        media.stream().close()
+
+
+def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, *, dry_run=False, legacy_tag_cleanup=False, upload_thumbnails=True, notify_subscribers=False, report=None):
     if service is None and not dry_run:
         raise ValueError("Not authenticated.")
-    batch_id = generate_batch_id()
+    # The legacy move_files argument is accepted for callers that still pass it.
+    schedule_failures = 0
+    attachment_failures = 0
     success_count = 0; planned_count = 0; failed_videos = []; skipped_videos = []
     
-    for e in video_entries:
-        # Blank File Safety Guard
-        if e.description_file_path and Path(e.description_file_path).stat().st_size == 0:
-            logger.warning(f"SKIPPING upload of {e.filepath}: Metadata file is blank.")
-            skipped_videos.append(e.title)
-            continue
+    for index, e in enumerate(video_entries, 1):
+        label = f"File {index} of {len(video_entries)} • {Path(e.filepath).name}"
+        def show(stage, percent=0):
+            if report:
+                report(e, f"{stage} • {label}", percent)
 
+        show("Preparing")
         try:
+            if not e.uploaded_video_id and e.description_file_path and Path(e.description_file_path).stat().st_size == 0:
+                logger.warning(f"SKIPPING upload of {e.filepath}: Metadata file is blank.")
+                e.upload_result = "Skipped (blank metadata)"
+                show(e.upload_result)
+                skipped_videos.append(e.title)
+                continue
             if getattr(e, 'metadata_error', None):
                 raise ValueError(e.metadata_error)
             snippet = {
@@ -1938,32 +2147,69 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=True, *
                 'categoryId': e.categoryId,
                 'tags': prepare_tags(e.tags, legacy_cleanup=legacy_tag_cleanup),
             }
-            body = {'snippet': snippet, 'status': {'privacyStatus': 'private', 'publishAt': e.publishAt, 'selfDeclaredMadeForKids': e.madeForKids}}
+            body = {'snippet': snippet, 'status': {'privacyStatus': 'private', 'selfDeclaredMadeForKids': e.madeForKids}}
             logger.debug("Prepared upload body for %s: %s", e.filepath, body)
             if dry_run:
                 logger.info(
-                    "DRY RUN: file=%s | metadata=%s | thumbnail=%s | tags=%s | part=snippet,status | categoryId=%s | status=%s | skip_subtitles=%s | upload_thumbnails=%s | move_files=%s (disabled for preview)",
+                    "DRY RUN: file=%s | metadata=%s | thumbnail=%s | tags=%s | part=snippet,status | categoryId=%s | status=%s | planned_publish_at=%s | notifySubscribers=%s | skip_subtitles=%s | upload_thumbnails=%s",
                     e.filepath, e.description_file_path or e.description_source,
                     getattr(e, 'thumbnail_path', None) or getattr(e, 'thumbnail_source', 'None'),
-                    snippet['tags'], snippet['categoryId'], body['status'], skip_subtitles, upload_thumbnails, move_files,
+                    snippet['tags'], snippet['categoryId'], body['status'], e.publishAt, bool(notify_subscribers), skip_subtitles, upload_thumbnails,
                 )
                 planned_count += 1
                 continue
-            media = MediaFileUpload(e.filepath, chunksize=-1, resumable=True)
-            try:
-                req = service.videos().insert(part='snippet,status', body=body, media_body=media); resp = None
-                while resp is None: progress, resp = req.next_chunk()
-            finally:
-                stream = media.stream() if hasattr(media, 'stream') else None
-                if stream is not None and hasattr(stream, 'close'):
-                    stream.close()
-            vid = resp['id']; logger.info(f"Uploaded: https://youtu.be/{vid}")
-            if upload_thumbnails and getattr(e, 'thumbnail_path', None):
-                upload_video_thumbnail(service, vid, e.thumbnail_path, is_dry_run=False)
-            success_count += 1
-            if move_files: move_uploaded_files(e, batch_id, True)
+            if not e.uploaded_video_id:
+                e.uploaded_video_id = transfer_video(service, e, body, notify_subscribers, show)
+                success_count += 1
+                logger.info(f"Uploaded: https://youtu.be/{e.uploaded_video_id}")
+            e.upload_result = "Video uploaded"
+            show(e.upload_result, 100)
+            outcomes = []
+            if e.scheduled_at:
+                outcomes.append(f"Scheduled {e.scheduled_at.astimezone():%Y-%m-%d %H:%M %z}")
+            elif e.publishAt:
+                show("Applying schedule", 100)
+                try:
+                    target = datetime.fromisoformat(e.publishAt.replace("Z", "+00:00"))
+                    if target <= datetime.now(timezone.utc):
+                        raise ValueError("Publish time passed before scheduling")
+                    status = {**body["status"], "publishAt": e.publishAt}
+                    service.videos().update(part="status", body={
+                        "id": e.uploaded_video_id, "status": status,
+                    }).execute()
+                    e.scheduled_at = target
+                    outcomes.append(f"Scheduled {target.astimezone():%Y-%m-%d %H:%M %z}")
+                except Exception as error:
+                    schedule_failures += 1
+                    outcomes.append("Needs rescheduling")
+                    logger.error(f"Needs rescheduling: https://youtu.be/{e.uploaded_video_id}: {error}")
+            for kind, enabled, path in (("Thumbnail", upload_thumbnails, e.thumbnail_path),
+                                        ("Subtitles", not skip_subtitles, e.subtitle_path)):
+                if kind in e.uploaded_attachments:
+                    outcomes.append(f"{kind} uploaded")
+                elif not enabled or not path:
+                    outcomes.append(f"{kind} skipped")
+                else:
+                    show(f"Uploading {kind.lower()}", 100)
+                    try:
+                        if kind == "Thumbnail":
+                            if not upload_video_thumbnail(service, e.uploaded_video_id, path):
+                                raise ValueError("Image is missing, empty, or exceeds the size limit")
+                        else:
+                            upload_caption(service, e.uploaded_video_id, path, e.videoLanguage)
+                        e.uploaded_attachments.add(kind)
+                        outcomes.append(f"{kind} uploaded")
+                    except Exception as error:
+                        attachment_failures += 1
+                        logger.error(f"{kind} failed for https://youtu.be/{e.uploaded_video_id}: {error}")
+                        outcomes.append(f"{kind} failed")
+            e.upload_result = ", ".join(outcomes)
+            logger.info(f"https://youtu.be/{e.uploaded_video_id} • {e.upload_result}")
+            show(e.upload_result, 100)
         except Exception as ex: 
-            logger.error(f"Upload failed: {ex}")
+            e.upload_result = f"Upload failed: {ex}"
+            show(e.upload_result)
+            logger.error(e.upload_result)
             failed_videos.append(e.title)
             if isinstance(ex, HttpError) and ('quota' in str(ex).lower() or 'quota' in getattr(ex, 'reason', '').lower()):
                 logger.error("Quota exceeded. Stopping upload process.")
@@ -1978,6 +2224,10 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=True, *
         logger.error(f"Failed uploads: {len(failed_videos)}")
         for fv in failed_videos: logger.error(f"  - {fv}")
     logger.info("------------------------------")
+
+    return (f"Videos uploaded: {success_count} • Failed: {len(failed_videos)} • Skipped: {len(skipped_videos)}"
+            f" • Needs rescheduling: {schedule_failures} • Attachment failures: {attachment_failures}"
+            + (" • Select the affected rows and upload again to retry attachments." if attachment_failures else ""))
 
 if __name__ == '__main__':
     MainApp()

@@ -2,15 +2,18 @@ You are acting as a Documentary Researcher, Senior Remotion Motion Graphics Engi
 
 Your mission is to perform a **unified visual spotting pass** across the assembled talking-head / monologue A-roll track (`V5` with `A5` in standard `1. Assembly 24p HDR` templates, or `V1` with `A5`/`A6` in simple timelines) and the reference script in `<proj_dir>`, and populate:
 - **Video Track 7 (`V7`)** with **100% authentic archival/editorial photographs** (staged in `<proj_dir>/02_Footage/Images/` with untouched originals in `raw/` — or `<proj_dir>/img/` in legacy layouts — and imported into the Media Pool bin **`"B-Roll"`**), and
-- **Video Track 9 (`V9`)** with **3-Tier Remotion Motion Graphics & Animated Data Charts** (built with the **`remotion-best-practices` skill**, rendered as 10-bit **ProRes 4444 `.mov` with alpha transparency** into `<proj_dir>/05_GFX_Audio/motion_graphics/renders/` — or `<proj_dir>/motion_graphics/renders/` — and imported into the Media Pool bin **`"Motion Graphics"`**),
+- **Video Track 9 (`V9`)** with **3-Tier Remotion Motion Graphics, Kinetic Typography & Animated Data Scenes** (built with **both** the **`remotion-best-practices`** and **`remocn`** skills, rendered as 10-bit **ProRes 4444 `.mov` with alpha transparency** into `<proj_dir>/05_GFX_Audio/motion_graphics/renders/` — or `<proj_dir>/motion_graphics/renders/` — and imported into the Media Pool bin **`"Motion Graphics"`**),
 while keeping the grading track (**`V8`** `Film Look Creator`, or **`V6`** in legacy timelines) strictly untouched, so `V7` stills sit **underneath** grading and `V9` UI overlays sit **above** grading, plus exporting YouTube chapters while preserving existing `Blue` Shorts markers.
 
 ---
 
-### PHASE 0: DYNAMIC DISCOVERY, SAFETY BACKUP & 3-TIER TIMESTAMP RESOLUTION
+### PHASE 0: DUAL-SKILL ACTIVATION (`remotion-best-practices` + `remocn`), DISCOVERY & TIMESTAMP RESOLUTION
 
-1. **Activate the `remotion-best-practices` Skill**:
-   - Before authoring any Remotion compositions, load and follow the installed `remotion-best-practices` skill (`SKILL.md`, `remotion-create/REFERENCE.md`, `remotion-markup/REFERENCE.md`, and `remotion-render/transparent-videos.md`).
+1. **Activate Both `remotion-best-practices` AND `remocn` (`Remocn/remocn`)**:
+   - Before authoring any Remotion compositions, load and follow **both** installed skills:
+     - **`remotion-best-practices`** (`SKILL.md`, `remotion-create/REFERENCE.md`, `remotion-markup/REFERENCE.md`, `remotion-markup/transitions.md`, `remotion-markup/motion-blur.md`, `remotion-markup/effects.md`, and `remotion-render/transparent-videos.md`).
+     - **`remocn`** (`SKILL.md` and `references/anatomy.md` in `C:\Users\Feureau\.gemini\config\skills\remocn\` / `C:\Users\Feureau\.agents\skills\remocn\`).
+   - Fetch **`https://remocn.dev/llms-components.txt`** to shortlist components across *Typography*, *Numbers & Stats*, *Transitions*, *Motion Graphics*, and *Shaders*, fetch **`https://remocn.dev/docs/<section>/<name>.md`** (never guessing prop names or motion lengths), configure `"@remocn": "https://remocn.dev/r/{name}.json"` in `<mg_dir>/studio/components.json`, and install components via **`npx shadcn@latest add @remocn/<name> --yes`** into `src/components/remocn/`.
 
 2. **Connect, Auto-Detect Tracks & Backup Active Timeline**:
    - Connect to DaVinci Resolve via Python (`sys.stdout.reconfigure(encoding='utf-8')`).
@@ -51,9 +54,9 @@ while keeping the grading track (**`V8`** `Film Look Creator`, or **`V6`** in le
 1. **Modality Assignment (Right Visual for Every Beat)**:
    - Analyze the spoken dialogue on `aroll_track` alongside `01_Docs/*monologue*.txt` / `*essay*.txt` in `proj_dir` to build a single **Unified Master Visual Spotting Sheet** before downloading or rendering anything:
      - **Track `V7` — Archival / Editorial Photographs**: Assign whenever specific real-world people (politicians, executives, historical figures), companies, buildings, games/software, hardware/products, institutions, or geographic locations are discussed.
-     - **Track `V9` (Tier A) — Top Chapter Banners (Remotion Transparent Overlay)**: Assign at major Act breaks and topic transitions (occupying the top ~14% of the canvas so the lower 85% stays completely transparent over the speaker).
-     - **Track `V9` (Tier B) — Left-Third Data & Alert Cards (Remotion Transparent Overlay)**: Assign when key statistics, percentages, dollar figures, dates, quotes, or punchy analogies are spoken (occupying the left ~35% of the canvas so the speaker stays visible on the center/right).
-     - **Track `V9` (Tier C) — Full-Screen Animated Charts & Presentations (Remotion Full Canvas)**: Reserve exclusively for multi-point historical trends, multi-company breakdowns, system/hierarchy diagrams, or comparison structures requiring the full `tl_w x tl_h` canvas.
+     - **Track `V9` (Tier A) — Kinetic Top Chapter Banners (Remotion Transparent Overlay)**: Assign at major Act breaks and topic transitions (top ~14% of the canvas, lower 85% transparent over speaker) using masked/optical kinetic type reveals (`@remocn/soft-blur-in`, `@remocn/scan-reveal`, `@remocn/unmask-line`, `@remocn/stripe-mask`, `@remocn/focus-blur-resolve`) and `@remocn/blur-out-up` exits.
+     - **Track `V9` (Tier B) — Left-Third Kinetic Data, Quote & Word-Swap Callouts (Remotion Transparent Overlay)**: Assign when key statistics, percentages, dollar figures, dates, quotes, or punchy verbal rewrites are spoken (left ~35% of canvas), combining `@remocn` stat/text primitives (`@remocn/slot-machine-roll`, `@remocn/compact-stat`, `@remocn/churn-count`, `@remocn/cut-stat`, `@remocn/strikethrough-replace`, `@remocn/caret-swap`, `@remocn/value-swap`, `@remocn/fade-through`) with live callout accents (`@remocn/squiggle`, `@remocn/trim-burst`, `@remocn/speed-lines`).
+     - **Track `V9` (Tier C) — Full-Screen Kinetic Typography Posters, `<TransitionSeries>` Sequences & Data Diagrams (Remotion Full Canvas)**: Assign to rhetorical hooks, myth-vs-reality flips, thesis verdicts (`@remocn/word-pullback`, `@remocn/word-stream`, `@remocn/speed-ramp-word`, `@remocn/block-swap`, `@remocn/chunk-stack`, `@remocn/embargo-lift`), and multi-point analytical charts, hierarchies, or `@remocn` Numbers/Motion-Graphics scenes (`area-compare`, `concentric-scale`, `dumbbell-shift`, `chart-morph`, `venn-merge`) requiring the full `tl_w x tl_h` canvas.
 
 2. **Spoken-Span Boundary Binding (Zero Fixed-Length Cookie-Cutter Durations)**:
    - Never assign a fixed duration constant per tier (e.g., `108f`, `120f`, `144f`, `192f`, `360f`). Every `V7` and `V9` spot MUST declare **dual word anchors** plus its exact spoken text:
@@ -158,33 +161,28 @@ while keeping the grading track (**`V8`** `Film Look Creator`, or **`V6`** in le
      - Sub-Label / Context Callout: **`30px – 40px`**, `fontWeight: 500`.
      - Eyebrow Pill / Source Citation Footer: **`22px – 26px`** (uppercase, `letterSpacing: "0.12em"`, never below `22px`).
 
-2. **3-Tier Layout Zones, Tactile Surfaces & Diagrammatic Tier C Variety**:
-   - **Root Transparency**: Tier A (Top Chapter Banners) and Tier B (Left-Third Cards) MUST render with `backgroundColor: "transparent"` so `aroll_track` (`V5`/`V1`) remains visible underneath.
+2. **3-Tier Layout Zones, Anti-Slop Craft & Kinetic / Diagrammatic Tier C Variety**:
+   - **Root Transparency & `1280x720 -> tl_w` Scaling**: Tier A and Tier B MUST render with `backgroundColor: "transparent"` (`background="transparent"` on `@remocn` components) so `aroll_track` (`V5`/`V1`) remains visible underneath. When mounting full-canvas `@remocn` components (authored at `1280x720`), pass `scale={tl_w / 1280}`, unified brand props (`fontFamily`, `ink`, `accent`, `theme="dark"`), and `24fps`-tuned `speed`.
    - **Safe Zones**:
-     - **Tier A — Top Chapter Banners**: `top: 48px`, `left: 76px`, `right: 76px`, `height: ~130px` (bottom 85% transparent).
-     - **Tier B — Left-Third Cards**: `left: 50–72px`, `top: 150px`, `width: round(640 * (tl_w / 1920.0))` (`~480–490px` on `1440x1080`), leaving center/right clear of the speaker.
-     - **Tier C — Full-Screen Dedicated Analytical Scenes (`tl_w x tl_h`)**: Avoid defaulting every Tier C beat to dense 2/3-column bento text (`SceneComparisonMatrix`). Pick structural diagrammatic archetypes whenever the narrative involves dates, magnitude gaps, hierarchies, or cascades:
-       - `SceneAreaCurveChart` (proportional market/time-series curves)
-       - `SceneTimelineTrack` / `SceneCalendarCutoff` (chronologies & cutoff/release calendar clashes)
-       - `SceneScaleDelta` (proportional capacity/budget comparison bars with animated deficit fills)
-       - `SceneHierarchyTree` (reporting chains & governance org diagrams)
-       - `SceneWaterfallFlow` (downgrade/outflow step cascades)
-       - `SceneSystemDiagram` & `SceneComparisonMatrix` (compact 2/3-column synthesis only when structured prose fits cleanly)
-   - **Surface & Palette**: Obsidian glass (`linear-gradient(145deg, rgba(13, 18, 30, 0.94) 0%, rgba(7, 10, 17, 0.98) 100%)`), subtle SVG grid/dot texture (`0.04` opacity), `1px` specular rim, `4px` semantic accent bar (`#38BDF8` Cyan, `#F59E0B` Amber, `#F43F5E` Crimson, `#10B981` Emerald), and `@remotion/rough-notation` emphasis (`<Highlight>`, `<Underline>`, `<Circle>`, `<Box>`).
+     - **Tier A — Kinetic Top Chapter Banners**: `top: 48px`, `left: 76px`, `right: 76px`, `height: ~130px` (bottom 85% transparent).
+     - **Tier B — Left-Third Kinetic Cards**: `left: 50–72px`, `top: 150px`, `width: round(640 * (tl_w / 1920.0))` (`~480–490px` on `1440x1080`), leaving center/right clear of the speaker.
+     - **Tier C — Full-Screen Kinetic Typography & Analytical Scenes (`tl_w x tl_h`)**: Mix full-screen Kinetic Typography statements and structural diagrams instead of defaulting to dense bento text matrices (`SceneComparisonMatrix`):
+       - *Kinetic Typography Posters*: `@remocn/word-pullback`, `@remocn/word-stream`, `@remocn/centered-word-build`, `@remocn/speed-ramp-word`, `@remocn/block-swap`, `@remocn/chunk-stack`, `@remocn/embargo-lift`, `@remocn/bottom-up-letters`.
+       - *Data & Structural Scenes*: `SceneAreaCurveChart` / `@remocn/chart-morph`, `SceneTimelineTrack` / `SceneCalendarCutoff`, `SceneScaleDelta` / `@remocn/area-compare` / `@remocn/concentric-scale`, `SceneHierarchyTree`, `SceneWaterfallFlow`, `SceneSystemDiagram` / `@remocn/venn-merge`.
+   - **Anti-Slop Surface & Single-Accent Restraint**: Keep 90% of the palette neutral obsidian (`#070A11` / `#0D121E` with quiet `@remocn/topo-lines`, `@remocn/flow-field`, `0.04` SVG grids, or low-speed `shader-mesh-gradient`), set kinetic statements in **sentence case** (never giant ALL-CAPS walls or neon radial glow-blobs behind headings), and apply **one** semantic accent (`#38BDF8`, `#F59E0B`, `#F43F5E`, or `#10B981`) strictly to the single hero word, active numeral, `@remocn/squiggle`, or `@remotion/rough-notation` mark.
 
-3. **5-Stage Choreography, Word-Synced `enterAtFrame` & Proportional Data Plotting**:
-   - Animate via `useCurrentFrame()` + `interpolate()` (inline CSS `scale`, `translate`, `rotate`; zero CSS transitions):
-     - **Stage 1 (`Frames 0–16`)**: Spring card entrance + accent bar sweep.
-     - **Stage 2 (`Frames 6–34`)**: Staggered eyebrow reveal + `tabular-nums` counter roll.
-     - **Stage 3 (`Frames 16–46` or Word-Synced `enterAtFrame`)**: For multi-element `CardComparisonBar`, `CardMicroChronology`, `SceneTimelineTrack`, `SceneSystemDiagram`, and `SceneComparisonMatrix`, support optional per-item **`enterAtFrame = item_word.rec_f - clip.rec_in`** so bars, steps, nodes, or columns animate on the exact frame the speaker names each item instead of uniform `14 + idx * 14` offsets.
-     - **Stage 4 (`Hold -> durationInFrames - 16`)**: Subtle ambient grid drift, live indicator pulse, and glow breath.
-     - **Stage 5 (`Final 14 Frames`)**: Clean staggered exit (`opacity: 1 -> 0`, upward drift) completing right before `next_clause_first_word`.
+3. **Kinetic Transitions (`<TransitionSeries>`), 8 Motion Principles & Optical Motion Blur**:
+   - **Kinetic `<TransitionSeries>` Presentations**: Orchestrate multi-beat Tier C scenes with `@remotion/transitions` + `@remocn/*` lowercase presentation factories—matching camera/velocity moves (`whipPan()`, `pushThrough()`, `focusPull()`, `zoomBlur()`, `lensZoom()`), geometric wipes (`columnSlide()`, `diagonalSplit()`, `bandShift()`, `bandOpen()`, `venetianBlinds()`, `tileWave()`), and tactile cuts (`grainDissolve()`, `flashSweep()`, `beamSweep()`, `lightLeak()`, `paperTear()`, `glitchCut()`) to the narrative beat. Enforce **`sum(scene_durs) - sum(timing.getDurationInFrames({ fps })) === (rec_out - rec_in)`** so overlap transitions never shorten the clip off its timeline span (and mount scene-swap components like `fade-through` / `slide-swap` as scenes, never inside `presentation={...}`).
+   - **8 Motion Principles, Word-Synced `enterAtFrame` & Motion Blur**:
+     - Animate via `useCurrentFrame()` + `interpolate()` / `spring()` (`output: "perceptual-scale"` on `scale`; zero CSS transitions; `@remotion/random` instead of `Math.random()`).
+     - Use `1–3f` micro-anticipation wind-ups (`<= 1.08` capped overshoot), **`3–5f` overlapping sibling staggers** (eyebrow leads $\rightarrow$ hero numeral/word lands via `tabular-nums` / `@remocn/slot-machine-roll` / `@remocn/staggered-fade-up` $\rightarrow$ caption settles), per-item **`enterAtFrame = item_word.rec_f - clip.rec_in`** spoken-word sync, live hold micro-motion (`@remocn/squiggle` / `@remocn/trim-burst`), and optical `@remocn/blur-out-up` exits before `next_clause_first_word`.
+     - Wrap high-velocity kinetic typography, whip entrances, and fast card moves in **`<HtmlInCanvasMotionBlur width={width} height={height} samples={6} shutterAngle={180}>`** (`@remotion/motion-blur`).
    - **Proportional Chart Math**: Compute every SVG bar/line vertex mathematically from true data values:
      $$Y_{\text{px}} = Y_{\text{bottom}} - \left(\frac{\text{Value} - \text{Val}_{\min}}{\text{Val}_{\max} - \text{Val}_{\min}}\right) \times \text{ChartHeight}$$
 
-4. **Pre-Bundled ProRes 4444 `.mov` Rendering & Batched `V9` Insertion**:
-   - Verify prototype compositions with `npx remotion still` into `<qa_dir>/` (`read_file` check).
-   - **Pre-Bundle Once Per Studio**: Configure `prores-4444` (`image-format=png`, `pixel-format=yuva444p10le`, `codec=prores`, `prores-profile=4444`) in `remotion.config.ts` (or CLI flags), run **`npx remotion bundle src/index.ts`** once into `build/`, and render every clip from `build/` (`npx remotion render build <hyphen-id> "<mg_renders_dir>/<comp_id>.mov"`) to eliminate per-clip Webpack bundling overhead.
+4. **Pre-Bundled ProRes 4444 `.mov` Rendering (`--gl=angle`) & Batched `V9` Insertion**:
+   - Verify prototype compositions with `npx remotion still --gl=angle` into `<qa_dir>/` (`read_file` check).
+   - **Pre-Bundle Once Per Studio (`--gl=angle` Mandatory for WebGL Shaders/Effects)**: Set `Config.setChromiumOpenGlRenderer("angle")` in `remotion.config.ts` and pass `--gl=angle` on CLI renders (`image-format=png`, `pixel-format=yuva444p10le`, `codec=prores`, `prores-profile=4444`), run **`npx remotion bundle src/index.ts`** once into `build/`, and render every clip from `build/` (`npx remotion render build <hyphen-id> "<mg_renders_dir>/<comp_id>.mov" --gl=angle ...`) so `@remocn/gsh` shader grounds never render black and per-clip Webpack overhead is eliminated.
    - Find/create **`"Motion Graphics"`** in the Media Pool, import `.mov` files in **batches of `<= 12` per MCP `run_script` call** (to stay under Resolve's 10s MCP timeout), set `mov_mpi.SetClipProperty("Alpha mode", "Premultiplied")`, and append onto **Video Track 9 (`V9`)** in **batches of `<= 25` items per call** (`mediaType: 1`, `startFrame: 0`, `endFrame: total_frames - 1`, `recordFrame: clip.rec_in`).
 
 ---

@@ -5,6 +5,6 @@ Use the DaVinci Resolve MCP to add non-destructive Shorts chapter markers to my 
 3. **Frame-Accurate Alignment:** Read the timeline's frame rate and snap each marker's start frame to the exact B-roll cut or dialogue start boundary.
 4. **Marker Style (Point Chapter Markers):**
    - Use Point Markers (`duration = 1`) via `timeline.AddMarker()`.
-   - **Color:** Use `Cyan` uniformly for all markers (`Short 01: <Title>`, `Short 02: <Title>`, etc., as well as the final `Outro` marker so the end of the last Short is clearly bounded).
+   - **Color:** Use `Cyan` uniformly for all markers (`Short 01: <Title>`, `Short 02: <Title>`, etc., plus a closing `Outro` marker snapped to the CTA cut boundary whenever a spoken CTA/sign-off exists in the final `~25s`—omitting any fake `Outro` when the video ends directly on its final essay point).
    - **Marker Notes:** Include the segment's duration in seconds, timecode range, opening spoken hook, and closing spoken cue.
    - **Idempotency:** Tag markers with `customData="shorts_chapter"` and clear any previous `"shorts_chapter"` markers before adding new ones.

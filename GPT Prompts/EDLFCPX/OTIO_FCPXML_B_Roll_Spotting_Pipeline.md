@@ -18,52 +18,76 @@ Confirm or default cleanly to:
 
 ### PHASE 0: INPUT & MEDIA LIBRARY PROBE (`ffprobe`, NUMBERED FOLDER LAYOUT, NO `o/` FOLDER)
 
-1. **Locate Existing Assembly Inputs (`<proj_dir>`)**:
+1. **Locate Existing Assembly Inputs & Editing Guidelines (`<proj_dir>`)**:
    - **Standard Numbered Layout:** Store intermediate manifests in `<proj_dir>/03_Transcripts/` and finalized B-roll timeline deliverables in `<proj_dir>/04_Timelines/B-Roll/` (raw media lives strictly in `<proj_dir>/02_Footage/Camera/` & `02_Footage/B-Roll/` or external `<broll_dir>`). **Never create or write files into an `o/` subfolder.**
+   - **Mandatory `01_Docs/*Guideline*.txt` Discovery**: Scan `<proj_dir>/01_Docs/` (and `<proj_dir>/`) for any `*Guideline*.txt`, `*Editing*.md`, or `*Notes*.txt` file and read it in full. Enforce its **approved film/season allowlist** (never pull clips from unapproved films/seasons), **Sequence map (`Seq A..K`)**, explicit scene callouts, and sequence-specific pacing rules (e.g., restrained scene holds vs. brisk montages).
    - Inspect `<proj_dir>/03_Transcripts/` (falling back cleanly to `<proj_dir>/v/` or `<proj_dir>/` for legacy projects) for `[MY EDIT SRT]` (`*edited_timeline*.srt`), existing cutlist JSON (`*cutlist*.json` or `whisper_words_cache.json`), and check `<proj_dir>/04_Timelines/Assembly/` for `.otio`/`.xml`/`.edl` events (`rec_in`, `rec_out`, `src_in`, `src_out`, `dur`).
-   - If no edited cutlist/`[MY EDIT SRT]` exists yet, first transcribe/prune dead air & false starts against `01_Docs/*monologue*.txt` using the companion monologue pipeline (`OTIO_FCPXML_EDL_Auto_Edit_Pipeline.md`) to lock down exact `events[]` and `03_Transcripts/<stem>_edited_timeline.srt`.
+   - If no edited cutlist/`[MY EDIT SRT]` exists yet, first transcribe/prune dead air & false starts against `01_Docs/*monologue*.txt` using the companion monologue pipeline (`OTIO_FCPXML_EDL_Talkinghead_Auto_Edit_Pipeline.md`) to lock down exact `events[]` and `03_Transcripts/<stem>_edited_timeline.srt`.
 
-2. **Probe Camera & B-Roll Video/Audio Streams (`ffprobe`)**:
-   - Never assume frame rates or audio channel layouts. Run `ffprobe` on every unique B-roll source file referenced (or candidate library `.mp4`/`.mkv`) and on the camera A-roll file:
+2. **Probe Camera & B-Roll Video/Audio/Subtitle Streams (`ffprobe`)**:
+   - Never assume frame rates, stream counts, or audio channel layouts. Run `ffprobe` on every approved B-roll source file and on the camera A-roll file:
      ```bash
-     ffprobe -v error -show_entries stream=codec_type,channels,r_frame_rate,nb_read_packets,width,height -count_packets -show_entries format=duration "<media_file>"
+     ffprobe -v error -show_entries stream=index,codec_type,codec_name,channels,r_frame_rate,nb_read_packets,width,height:stream_tags=language,title -count_packets -show_entries format=duration "<media_file>"
      ```
    - Record per file:
-     - `src_fps`: e.g. `24.0` (`24/1`) for B-roll `.mp4` vs `24000/1001` (`23.976`) for OBS `.mkv`.
+     - `src_fps`: e.g. `24.0` (`24/1`) vs `24000/1001` (`23.976`).
      - `total_frames` (`nb_read_packets`, or fallback `round(duration * src_fps)`).
-     - `audio_channels` (`6` $\rightarrow$ `5.1`, `2` $\rightarrow$ `Stereo`, `1` $\rightarrow$ `Mono`; `36` total for 6-stream OBS `.mkv` where Track 5 = stream `4` / Ch `25`, Track 6 = stream `5` / Ch `31`).
+     - `audio_streams` & `embedded_audio_channels`: record both stream 0's `channels` (`6` $\rightarrow$ `5.1`, `2` $\rightarrow$ `Stereo`, `1` $\rightarrow$ `Mono`) AND total flattened channels across all audio streams (e.g., `24` on a 4×6ch Blu-ray `.mp4`, or `36` on a 6×6ch OBS `.mkv` where Track 5 = stream `4` / Ch `25`, Track 6 = stream `5` / Ch `31`).
 
-3. **Index All B-Roll Subtitles / Transcripts (`03_Transcripts/broll_transcript_index.json`)**:
-   - Recursively discover and parse every English `.srt` (or structured episode `.txt`) matched 1:1 to each B-roll media file by episode code (`SxxExx`) or title—handling mixed season layouts (`srt/English/* - English.srt`, `srt/eng/* - eng.srt`, and `Specials/` aliases such as `S01E08` $\rightarrow$ `S00E03`) (`episode_code -> {filename, path, dur_ms, total_frames, src_fps, channels, subtitles: [{start_tc, end_tc, start_ms, end_ms, text}]}`).
-   - Filter or normalize formatting tags (`<i>`, `{\an8}`, etc.) when searching, while keeping exact `start_tc`, `start_ms`, and `end_ms`.
+3. **Co-Locate & Reuse Shared Series B-Roll Caches + 3-Stage Auto-Indexing Waterfall (`<broll_dir>/broll_transcript_index.json`)**:
+   - **Shared Library Asset Co-Location & Reuse Rule**: Whenever creating reusable cross-project reference/library assets (`broll_transcript_index.json`, `episodes_txt/`, `build_broll_index.py`, `episode_ceilings.json`, `*_whisper_fixes.json`), **always place them alongside the original reference media library root (`<broll_dir>/`)** (e.g., `E:\Movies\Hellaverse\Helluva Boss\`) rather than burying them only inside ephemeral project/scratch directories. Before probing/indexing `<broll_dir>`, check `<broll_dir>/` for an existing `broll_transcript_index.json` and `episodes_txt/` and reuse them directly whenever episode counts match (or run `python -u <broll_dir>/build_broll_index.py` when new episodes arrive), saving/copying a project reference into `03_Transcripts/broll_transcript_index.json`. Run long-running probing/Whisper/sheet scripts with `python -u` (unbuffered stdout).
+   - Otherwise ensure **100% of approved B-roll video files** have a timestamped English `.srt` indexed (`episode_code -> {filename, path, dur_ms, total_frames, src_fps, channels, embedded_audio_channels, subtitles: [{start_tc, end_tc, start_ms, end_ms, text}]}`) via this exact 3-stage waterfall (applying any `<broll_dir>/*_whisper_fixes.json` normalization map if present):
+     1. **Stage 1 — External `.srt`/`.vtt`/`.txt`**: Match existing English sidecar subtitles (`srt/`, `srt/English/* - English.srt`, `srt/eng/* - eng.srt`, `Subs/`, same-stem `.srt`, and `Specials/` aliases such as `S01E08` $\rightarrow$ `S00E03`).
+     2. **Stage 2 — Embedded Subtitle Stream Extraction (`ffmpeg`)**: If a video lacks an external `.srt`, check its probed `codec_type == "subtitle"` streams for an English text-based track (`subrip`, `mov_text`, `ass`, `webvtt` — preferring full dialogue over `forced`/`commentary`/`SDH` if multiple exist) and extract it to `<broll_dir>/srt/<stem>.srt`:
+        ```bash
+        ffmpeg -y -i "<video_file>" -map 0:<sub_stream_idx> "<broll_dir>/srt/<stem>.srt"
+        ```
+     3. **Stage 3 — GPU `faster-whisper` Fallback**: Only if neither external nor text-based embedded subtitles exist (e.g., bitmap `hdmv_pgs_subtitle`/`dvd_subtitle` or raw unsubtitled clip), transcribe its primary audio stream (`0:a:0`) with `faster-whisper` (`base.en` or `medium.en` on CUDA `float16`, `vad_filter=True` to skip pure music/ambience) and cache `<broll_dir>/srt/<stem>.srt` for permanent reuse.
+   - Strip display tags (`<i>`, `{\an8}`, etc.) when indexing text, while preserving exact `start_tc`, `start_ms`, and `end_ms`.
 
 ---
 
-### PHASE 1: HIGH-DENSITY 2-TIER B-ROLL SPOTTING & ANTI-HALLUCINATION VERIFICATION
+### PHASE 1: NARRATIVE-DRIVEN VARIABLE-DURATION 2-TIER B-ROLL SPOTTING & ANTI-HALLUCINATION VERIFICATION
 
-Generate the editorial B-roll plan (`03_Transcripts/broll_plan.json`) and 5-column Markdown spotting sheet (`<proj_dir>/04_Timelines/B-Roll/<stem>_broll_spotting_sheet.md`) following the **High-Density Spotting Rules**:
+Generate the editorial B-roll plan (`03_Transcripts/broll_plan.json`) and 5-column Markdown spotting sheet (`<proj_dir>/04_Timelines/B-Roll/<stem>_broll_spotting_sheet.md`) following the **`v7` Clause-Safe, Bleed-Verified Spotting Rules**:
 
-1. **5-to-12-Second High-Density Pacing (100% Continuous Coverage)**:
+1. **Clause-Safe Atomization, Breath-Pause Snapping & Pacing Tiers (`2.0s–22.0s`, NO Uniform `~8s` Boxes)**:
    - Cover **every single frame** of `[MY EDIT SRT]` (`0` $\rightarrow$ `total_edited_frames`) with zero skipped sections or gaps (`broll[i].rec_out == broll[i+1].rec_in`).
-   - Coalesce rapid micro-events when cohesive (`< 3.5s`), and **sub-split** any single speech block longer than `~11–12s` at a natural internal phrase/clause boundary using word timestamps so average shot length stays dynamic (`~4–11s`, zero 30-second static holds).
-   - Alternate every adjacent cue sequentially between **Odd (`V1/A1`)** and **Even (`V2/A2`)** tracks (`track_pair = 1 if clip_idx % 2 == 1 else 2`).
+   - **NEVER pre-slice into uniform `~7–9s` boxes AND NEVER cut mid-noun-phrase** just because an `.srt` subtitle wrapped onto a new line.
+   - Build **clause-safe timing atoms (`atoms.json`)** from word-level timestamps in `cutlist.json` / `[MY EDIT SRT]`:
+     - Split strictly on **sentence endings (`.`, `?`, `!`)**, **explicit named-title list items** (so rapid film/episode callouts can cut per title), **major clause conjunctions (`, but`, `, because`, `, while`, `, except`, `;`, `—`) where both sides are `>= 2.2s`**, AND a **forced hard CTA / Outro atom boundary** right before any closing spoken sign-off/CTA in the final `~25s` (e.g., *"thanks for watching"*, *"that's it for today"*, *"make sure to subscribe"*, *"see you in the next video"*, *"let me know in the comments"*, or spoken audio continuing past the final sentence of `* - monologue.txt`) even if Whisper omitted punctuation, giving the outro its own clean cut boundary for chapter/marker snapping.
+     - Snap every atom boundary to exact Mode A `events[]` cut frames when within `±8 frames`, and onto the midpoint of the local vocal pause inside continuous Mode A clips so visual cuts always land on natural speaker breaths.
+     - Annotate each atom with `monologue_paragraph`, `guideline_seq` (`Seq A..K` from `*Guideline*.txt` if present), and `pacing_mode`.
+   - **Editorial Pacing Tiers (Determined Per Cue by Discourse + `Editing Guideline`)**:
+     - **Brisk Receipt / Named-Title Montage (`2.0s–5.5s`):** Fast punchlines, sharp reactions, or multi-work list callouts (*"`Good Time`, `The Lighthouse`, and `The Batman`"* $\rightarrow$ cut one matching shot per spoken title at its exact word onset!).
+     - **Standard Analytical Flow (`5.5s–11.5s`, target median `6.5s–10.5s`):** Complete `1–2` sentence essay points—do **not** let ordinary analytical commentary drift past `12s`.
+     - **Deliberate Sustained Scene Hold (`12.0s–22.0s`, hard cap `<= 22.0s` unless `*Guideline*.txt` explicitly requests longer):** Reserved **strictly** for continuous onscreen dramatic exchanges or restrained emotional scenes analyzed step-by-step in the script/guideline.
+   - Alternate every finalized cue sequentially between **Odd (`V1/A1`)** and **Even (`V2/A2`)** tracks (`track_pair = 1 if clip_idx % 2 == 1 else 2`).
 
-2. **LLM-First 2-Tier Scene Selection (NO Programmatic Keyword Picking or Shifting)**:
-   - **NEVER select or score B-roll scenes programmatically** (no keyword/TF-IDF/regex matching, no blind `±900s` overlap-shifting loops like `place()`, and no fallback substitutions).
-   - Export compact LLM-readable spotting inputs:
-     - `slots.json`: every cue slot (`clip_idx`, `rec_in`, `rec_out`, `dur_s`, `spoken_text`, `monologue_paragraph`, `short_label`).
-     - `episodes/<ep_code>.txt`: `[MM:SS] subtitle` logs for every source video.
-   - Spot in parallel LLM batches (~`35–50` slots per batch) by reading the monologue context + `episodes/*.txt` subtitle logs and outputting `picks_<proj>_<batch>.json` (`clip_idx`, `episode_code`, `src_in_tc`, `rationale`):
-     - **Tier 1 — Literal Receipts (Direct Callouts):** Whenever the voiceover quotes dialogue, cites a specific plot beat, character interaction, visual gag, or prop, match the **exact episode and exact subtitle timestamp** in `episodes/<ep_code>.txt`.
-     - **Tier 2 — Thematic B-Roll (Metaphors, Tangents & Analysis):** Whenever the voiceover makes an abstract argument, punchline, or cross-season comparison, pair it with an expressive reaction shot, environmental atmosphere, or visual contrast from `episodes/<ep_code>.txt`.
-   - **Zero-Image Quota Guard**: Do **NOT** generate or inspect frame contact sheets / verification images unless the user explicitly asks for visual frame inspection (subtitle logs + LLM reasoning are sufficient and preserve token/image quota).
+2. **Chronological LLM-First 2-Tier Spotting & Full-Span Bleed Prevention**:
+   - **NEVER select or score B-roll scenes programmatically** (no keyword/TF-IDF/regex matching, no blind `±900s` overlap-shifting loops, and no fallback filler clips).
+   - **Single-Threaded Chronological Default (`<= 25 min` Timelines)**: For timelines `<= 25 min`, spot chronologically from `atom 1..K` in a **single pass** (no subagent fan-out), maintaining a live `used_ranges` ledger per source file so cross-batch overlaps never occur and visual callbacks stay coherent across the essay. *(Use sequence-aligned batches + `conflict_audit.py` only on `> 25 min` timelines.)*
+   - Match **Tier 1 (Literal Receipts)** to exact quoted dialogue/plot beats and **Tier 2 (Thematic B-Roll)** to expressive character reactions or visual parallels in `episodes/<ep_code>.txt` (strictly honoring any `*Guideline*.txt` sequence rules).
+   - **Mandatory Full-Span `[src_in, src_out]` Subtitle Bleed Audit**:
+     - Matching `src_in` to one subtitle line is **not enough**—a `12s` clip can easily hold `4s` past the end of a scene and bleed into an unrelated bedroom, gag, or commercial!
+     - Programmatically print and inspect **every subtitle cue overlapping `[src_in - 1.5s, src_out + 0.5s]`** for every picked clip. If dialogue inside `[src_in, src_out]` shifts to a different scene/location, inappropriate gag, or tonal clash, shift `src_in` earlier inside the target scene or split the voiceover beat into two clips.
+   - **Selective Visual Contact-Sheet Verification (Silent Visuals, `> 10.0s` Holds & Final-`150s` Ceiling Check)**:
+     - Keep `< 10.0s` dialogue-locked picks text-only (unless within a ceilingless episode's final `150s`) to preserve speed and quota.
+     - Load `<broll_dir>/episode_ceilings.json` (if present alongside the reference library) so known pre-credit / pre-fade-out animation ceilings are enforced directly at compile time, and persist newly verified ceilings back into `<broll_dir>/episode_ceilings.json`.
+     - Automatically flag for visual check every cue that is:
+       1. **A Silent / Visual-Action Receipt** (`[Visual Receipt]` with `<= 1` subtitle cue in `[src_in, src_out]`, or silent physical moments named in the script/guideline such as phone texting, prop/necklace breaks, costume/anatomy details, or fight choreography), OR
+       2. **A Sustained Hold (`dur_s > 10.0s`)**, OR
+       3. **A Scene-Cut Suspect** (`[src_in, src_out]` crosses a `>= 4.5s` internal subtitle silence gap into new dialogue), OR
+       4. **A Late-Episode Cue Without a Cached Ceiling** (`src_out_s >= dur_s - 150.0` when `ep_code` is not yet in `episode_ceilings.json`, even if `dur_s <= 10.0s`), to catch end cards, credits, and fade-to-black.
+     - Batch-extract lightweight `4`-frame horizontal strips per flagged cue (`start + 0.3s`, `35%`, `70%`, `end - 0.3s` scaled to `320px` width, running `python -u`) stacked `8–10` cues per composite `.jpg` (`scratch/broll_verify_sheet_01.jpg`). Always open temp frames via `with Image.open(tmp) as im: imgs.append(im.copy())` before `tmp.unlink()` to prevent Windows `WinError 32` file locks. Inspect via `read_file`, and re-anchor or split any clip whose frames miss the described visual action or bleed across a hard scene cut, black fade, or credits.
 
-3. **Strict Cross-Batch Overlap Audit, LLM Overrides & Zero-Shift Compilation**:
-   - **NEVER invent or guess source timestamps.** Assert every pick's `src_in_tc` + `rec_dur` lies within `[0, ep.total_frames]`.
-   - Run a deterministic cross-batch overlap audit (`conflict_audit.py`) across all merged batches to detect any same-episode overlaps (`> 0.05s`) and print unused free windows per episode.
-   - Hand-pick non-overlapping LLM replacements from those free subtitle windows into `picks_<proj>_overrides.json`.
-   - Compile via strict zero-shift validation (`compile_picks.py`): require **100% LLM coverage, `0` overlaps (`> 0.05s`), `0` out-of-bounds cues, `0` programmatic shifting, and `0` fallback**—failing loudly if any conflict remains rather than silently moving clips.
-   - Compute `src_in = round((src_in_ms / 1000.0) * ep.src_fps)` and **`src_out = src_in + rec_dur`** (`100%` playback speed — `(src_out - src_in) == (rec_out - rec_in)`).
+3. **Zero-Overlap, Zero-Shift Compilation & Pacing Guard**:
+   - **NEVER invent or guess source timestamps.** Assert every pick's `[src_in, src_out]` lies within `[0, ep.total_frames]` (`src_out = src_in + rec_dur`, `100%` speed) and respects **`src_out_s <= ceiling`** from `<broll_dir>/episode_ceilings.json` (`0` credit or fade-to-black bleeds).
+   - Compile via strict validation (`compile_picks.py`): require **100% LLM coverage, `0` same-source overlaps (`> 0.05s`), `0` out-of-bounds cues, `0` credit/fade bleeds, `0` programmatic shifting, `0` unapproved-source clips, and `0` fallback**.
+   - **Pacing & Anti-Uniformity Assertions**:
+     - `picks[i].end_atom_idx + 1 == picks[i+1].start_atom_idx` (`1..K` contiguous),
+     - Hard bounds: `min_dur >= 1.8s` and `max_dur <= 22.0s` (unless explicitly overridden by `*Guideline*.txt`),
+     - Median clip duration within `6.5s–11.0s`, at least `10%` brisk cuts (`< 5.5s`), at least `10%` sustained holds (`>= 12.0s`), and `std_dev >= 3.0s`.
 
 4. **5-Column Spotting Sheet Deliverable (`<proj_dir>/04_Timelines/B-Roll/<stem>_broll_spotting_sheet.md`)**:
    - Organize chronologically by essay section using:
@@ -107,25 +131,38 @@ Generate the editorial B-roll plan (`03_Transcripts/broll_plan.json`) and 5-colu
 - **Bottom-of-Track Rule**: Always append `<enabled>TRUE|FALSE</enabled>` and `<locked>FALSE</locked>` at the **END** of every `<track>` (after all `<clipitem>` elements) so Resolve respects `V1/V2=TRUE` and `V3=FALSE`.
 - Emit `<sourcetrack><trackindex>25</trackindex></sourcetrack>` on `A5` and `<trackindex>31</trackindex>` on `A6`, linked `1:1` with `V3`. *(State explicitly in your final handoff that Resolve flattens `.xml` audio tracks, whereas `.otio` preserves true `5.1` + `Ch 25`/`31`.)*
 
-#### 3. Optional: Assemble Directly into a Template Timeline or New Project (DaVinci Resolve MCP)
-When the user asks to create a new project from a `.drt` template (e.g., `f:\GitHub\Small-Scripts\DaVinci Resolve\1. Assembly 24p HDR.drt`) or assemble into an **already-open template timeline** (e.g., `24p HDR` / `dolbyatmos5.1.2`) via the DaVinci Resolve MCP:
-- **Project, Bins & Render Output**:
-  - If creating a new project, name it after `<proj_dir>`, set `timelineResolutionWidth="1920"`, `timelineResolutionHeight="1080"`, `timelineFrameRate="24"`, `timelinePlaybackFrameRate="24"`, and set the Deliver render output location via `project.SetRenderSettings({"TargetDir": "<proj_dir>\\06_Renders"})`.
-  - Organize source media into clean Media Pool bins (`02_Footage/Camera` for A-roll MKVs, `02_Footage/B-Roll` for referenced B-roll files, and `04_Timelines` for the imported `.drt` template).
+#### 3. Assemble Directly into the Studio `.drt` Template Timeline (DaVinci Resolve MCP / `DaVinciResolveScript`)
+When assembling or updating a project inside DaVinci Resolve (via the `DaVinci Resolve` MCP `run_script` tool—or falling back cleanly to the official `DaVinciResolveScript` module in `C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting\Modules` if the MCP tool is disconnected while Resolve is open):
+- **Mandatory `.drt` Template Import (NEVER `CreateEmptyTimeline`)**:
+  - If creating a new project, name it after `<proj_dir>` and set `timelineResolutionWidth="1920"`, `timelineResolutionHeight="1080"`, `timelineFrameRate="24"`, `timelinePlaybackFrameRate="24"`.
+  - Organize source media into Media Pool bins (`02_Footage/Camera` for A-roll MKVs, `02_Footage/B-Roll` for referenced B-roll files, and `04_Timelines` for timelines).
+  - **Always import `f:\GitHub\Small-Scripts\DaVinci Resolve\1. Assembly 24p HDR.drt`** (or the matching `SDR` / `60p` studio `.drt`) into `04_Timelines` via `mp.ImportTimelineFromFile(...)`, call `project.SetCurrentTimeline(tl)`, and immediately rename it by replacing `"Assembly"` with the project name (`tl.SetName(tl.GetName().replace("Assembly", project.GetName()))`, e.g., `1. 2026-11-24 - District 8 Hospital Helper 24p HDR`) so all `12` video tracks, `13` Fairlight audio tracks (`dolbyatmos5.1.2` `A1–A4`, `Vocal 1` `A5`, `Vocal 2` `A6`), buses, and HDR color settings are preserved. **Never call `mp.CreateEmptyTimeline(...)` unless the user explicitly asks for a blank non-template timeline.**
+  - **CRITICAL — Deliver Render `TargetDir` Must Be Set & Verified AFTER Timeline Activation**:
+    - Calling `project.SetRenderSettings({"TargetDir": ...})` before activating the `.drt` timeline is dropped/reset by Resolve. Always call `ok_render = project.SetRenderSettings({"TargetDir": r"<proj_dir>\06_Renders"})` **after** `project.SetCurrentTimeline(tl)` (and re-apply before `SaveProject()`), verifying via a temporary render job (`AddRenderJob` $\rightarrow$ check `TargetDir` $\rightarrow$ `DeleteRenderJob`).
 - **10s MCP Timeout Batching Guard**:
-  - `mp.ImportMedia(...)`: batch `<= 6` large MKV/MP4 files per call.
-  - `mp.AppendToTimeline(...)`: batch `<= 75–90` B-roll cues or `<= 30–40` A-roll events per call (split `ImportMedia`/clear/append/link into separate calls if a full timeline update approaches `10s`).
-  - `tl.SetClipsLinked(...)`: batch `<= 90` pairs per call using `zip(v[s:e], a[s:e])` or `GetStart()` matching (keep per-call work short).
-- **Track Target, Channel Mapping & Spilled-Stream Cleanup**:
-  - B-Roll (`broll_plan.json`): set `5.1` mapping on each `MediaPoolItem` via `mpi.SetAudioMapping(...)` before appending (and/or `item.SetSourceAudioChannelMapping(...)`), then append Video (`mediaType=1`) to `V1`/`V2` and Audio (`mediaType=2`) to `A1`/`A2`:
-    `'{"embedded_audio_channels":6,"linked_audio":{},"track_mapping":{"1":{"channel_idx":[1,2,3,4,5,6],"mute":false,"type":"5.1"}}}'`
-  - **Non-Destructive B-Roll Refresh**: When regenerating B-roll on an already-assembled timeline, delete **only** `V1`/`V2` and `A1`/`A2`/`A6`–`A10` (`tl.DeleteClips(items, False)`), leaving `V5`/`A5` (A-roll), `V8` adjustment clips, and `Blue` markers intact.
-  - Camera A-Roll (`cutlist.json`): append Video (`mediaType=1`) to **`V5`** (leaving `V3`–`V4` free for overlays/graphics; or `V3` if requested) and Audio (`mediaType=2`) to **`A5` (`Vocal 1`)**, mapping `A5` to `Ch 25`:
-    `'{"embedded_audio_channels":36,"linked_audio":{},"track_mapping":{"1":{"channel_idx":[25],"mute":false,"type":"mono"}}}'`
-    *(Populate `A6` `Vocal 2` with `Ch 31` only if `0:a:5` has active signal `max_volume > -50.0 dB`; otherwise leave `A6` empty.)*
-  - **Spilled Multi-Stream Cleanup**: Appending 6-stream OBS MKVs onto `A5` (`mediaType=2`) causes Resolve to spill streams 2–6 onto `A6`–`A10` (`Vocal 2`, `Rec`, `BGM 2.0`, `BGM 5.1`, `Atmos Binaural Bounce`). Explicitly delete all spilled items on `A7`–`A10` (and `A6` if `0:a:5` is silent) via `tl.DeleteClips(items, False)`.
-  - **Explicit Linking, Track Visibility & Save**: Separate `mediaType=1` and `mediaType=2` appends do not auto-link—link `(V1, A1)`, `(V2, A2)`, and `(V5, A5)` via `tl.SetClipsLinked([v_it, a_it], True)`. Keep **all video tracks (`V1`–`V12`) enabled/visible** (`tl.SetTrackEnable("video", i, True)`) when A-roll is on `V5` (or disable `V3` only if A-roll was placed on `V3`). Save via **`resolve.GetProjectManager().SaveProject()`** (NOT `project.SaveProject()`, which raises `TypeError`).
-  - **Track-End Verification & Adjustment Clip UI Note**: Verify `max(it.GetEnd() - tl.GetStartFrame())` on `V1`/`V2`/`V5` rather than `tl.GetEndFrame()` alone, because timeline-only Adjustment Clips (e.g., `Film Look Creator` on `Video 8`, `has_mpi: False`) cannot be resized via Resolve's API (`SetRightOffset`)—remind the user to adjust `V8` in the UI via `Ctrl+D` if needed.
+  - `mp.ImportMedia(...)`: batch `<= 5–6` large MKV/MP4 files per call.
+  - `mp.AppendToTimeline(...)`: batch `<= 36–45` B-roll cues (`<= 72–90` video+audio items) or `<= 35` A-roll events per call.
+  - `tl.SetClipsLinked(...)`: batch `<= 90` pairs per call.
+- **Dynamic Multi-Stream `SetAudioMapping` (Zero Commentary / Multi-Stream Spill)**:
+  - **NEVER hardcode `"embedded_audio_channels": 6`** on B-roll files! Blu-ray/movie `.mp4`/`.mkv` rips frequently embed `2–4` 6-channel streams (`12`, `18`, or `24` total channels — director commentary, foreign dubs, stereo downmix); hardcoding `6` returns `False` and spills commentary streams onto `A3–A8`.
+  - On **every** imported B-roll `MediaPoolItem`, dynamically inspect `orig = json.loads(mpi.GetAudioMapping())`, read `emb = orig.get("embedded_audio_channels", 6)` and primary stream channel count (`6` $\rightarrow$ `[1,2,3,4,5,6]` `"5.1"`, `2` $\rightarrow$ `[1,2]` `"Stereo"`, `1` $\rightarrow$ `[1]` `"Mono"`), map **only track `"1"`**, and assert `ok is True` **before** appending:
+    ```python
+    orig = json.loads(mpi.GetAudioMapping())
+    emb = orig.get("embedded_audio_channels", 6)
+    ok = mpi.SetAudioMapping(json.dumps({
+        "embedded_audio_channels": emb,
+        "linked_audio": {},
+        "track_mapping": {"1": {"channel_idx": [1,2,3,4,5,6], "mute": False, "type": "5.1"}}
+    }))
+    assert ok, f"SetAudioMapping failed on {mpi.GetName()}"
+    ```
+  - Apply the same pre-append `SetAudioMapping` on the 36-ch Camera MKV (`"1": {"channel_idx": [25], "mute": False, "type": "Mono"}`, plus `"2": {"channel_idx": [31], "mute": False, "type": "Mono"}` when `0:a:5` has active signal `> -50.0 dB`) so `AppendToTimeline` (`trackIndex=5, mediaType=2`) populates `A5` (`Vocal 1`) and `A6` (`Vocal 2`) cleanly with **zero spill** onto `A7–A10` (and delete any residual items on `A3`/`A4`/`A7–A10` if refreshing an older timeline).
+- **Non-Destructive B-Roll Refresh**: When regenerating B-roll on an already-assembled timeline, duplicate a backup timeline first, then delete **only** `V1`/`V2` and `A1`/`A2`, leaving `V5`/`A5`/`A6` (A-roll), `V8` adjustment clips, and `Blue` markers intact.
+- **Explicit Linking, Disabled `V5` Camera Track, Markers & Save**:
+  - Link `(V1, A1)`, `(V2, A2)`, and `(V5, A5[, A6])` via `tl.SetClipsLinked(..., True)`.
+  - **Disable `V5` (`tl.SetTrackEnable("video", 5, False)`)** when A-roll is tucked on `V5` so `V1`/`V2` checkerboard B-roll is visible underneath `V8` look/adjustment clips (`V1`, `V2`, and `V8` remain enabled).
+  - When applying `04_Timelines/Markers/<stem>_chapter_markers.edl` (`00:00:00:00`-based to match `1. Assembly 24p HDR.drt` `start=0`, or legacy `01:00:00:00`), compute `tc_offset` dynamically against `tl.GetStartFrame()` (`-86400` if `markers[0][0] >= 86400 and tl.GetStartFrame() == 0`) so markers always snap cleanly (`unsnapped=[]`). If a spoken CTA/sign-off exists at the end of `[MY EDIT SRT]`, ensure a closing `Outro` marker is snapped to that CTA cut boundary; if no CTA exists, never invent a dummy `Outro` marker.
+  - Verify `0` gaps and `0` overlaps across `V1+V2` (`0..total_edited_frames`) and `V5`/`A5`, `0` spill on `A3`/`A4`/`A7+` (checking `max(it.GetEnd())` on `V1`/`V2`/`V5` rather than `tl.GetEndFrame()` alone, since pre-built `.drt` Adjustment Clips on `V8` may extend past `total_edited_frames`), and save via **`resolve.GetProjectManager().SaveProject()`**.
 
 ---
 

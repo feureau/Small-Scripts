@@ -9,7 +9,7 @@ and extract/package all embedded subtitle streams alongside the output.
 - Extracts text-based subtitles to .srt files in a "srt" subfolder (English subtitles placed in "srt/English").
 - Automatically generates a combined_english.txt transcript in "srt/English" if multiple videos have English subtitles.
 - Packages image-based subtitles to .mkv files in the "srt" subfolder.
-- Original files are safely moved into an "input" folder inside their own directory.
+- Original files are safely moved into an "input" folder inside their own directory by default, or deleted when --delete is passed.
 - New .mp4 output stays in the original file's location.
 - Gracefully handles Ctrl-C by stopping FFmpeg and cleaning up partial files.
 """
@@ -388,6 +388,10 @@ def parse_arguments():
         "-b", "--bitrate", default="1536k",
         help="Total audio bitrate for the AAC encoder (e.g., 640k, 1536k). Default: 1536k"
     )
+    parser.add_argument(
+        "--delete", "--delete-original", action="store_true", dest="delete_original",
+        help="Delete the original file after successful conversion instead of moving it to the 'input' subfolder."
+    )
     return parser.parse_args()
 
 # --------------------------------------------------------------------------------------------------
@@ -400,6 +404,7 @@ def main():
     desired_layout = args.layout
     downmix_method = args.downmix
     audio_bitrate = args.bitrate
+    delete_original = args.delete_original
     channels = calculate_channel_count(desired_layout)
 
     audio_encoder = "aac_mf"
@@ -442,8 +447,9 @@ def main():
         # Identify audio streams, sort English first, and keep metadata
         audio_streams = _probe_streams(file, "a")
         audio_maps_and_metadata = []
+        has_audio = True
 
-        if audio_streams and len(audio_streams) > 0:
+        if audio_streams:
             english_streams = []
             other_streams = []
             for s in audio_streams:
@@ -472,21 +478,30 @@ def main():
                 # Make the first stream default
                 disp = "default" if i == 0 else "0"
                 audio_maps_and_metadata.extend([f"-disposition:a:{i}", disp])
+        elif audio_streams is None:
+            # Fallback if probe failed: map audio optionally so missing audio isn't fatal
+            audio_maps_and_metadata = ["-map", "0:a?"]
         else:
-            # Fallback if no specific streams found
-            audio_maps_and_metadata = ["-map", "0:a"]
+            # Probe succeeded and confirmed 0 audio streams
+            has_audio = False
 
         layout_args = ["-ch_layout", desired_layout] if downmix_method == "5.1" else ["-ac", str(channels)]
+        audio_encode_args = (
+            audio_maps_and_metadata + ["-c:a", audio_encoder, "-b:a", audio_bitrate] + layout_args
+            if has_audio
+            else []
+        )
 
         command = [
             "ffmpeg", "-y",
             "-i", file,
             "-map", "0:v:0", "-c:v", "copy"
-        ] + audio_maps_and_metadata + [
-            "-c:a", audio_encoder, "-b:a", audio_bitrate
-        ] + layout_args + [current_output_file]
+        ] + audio_encode_args + [current_output_file]
 
-        print(f"Running video/audio conversion (Audio: {audio_bitrate})...")
+        if has_audio:
+            print(f"Running video/audio conversion (Audio: {audio_bitrate})...")
+        else:
+            print("Running video-only conversion (no audio streams)...")
         
         stderr_lines = []
         try:
@@ -535,11 +550,15 @@ def main():
             # 1. EXTRACT SUBTITLES
             extract_subtitles_hybrid(file, file_dir, base)
 
-            # 2. MOVE ORIGINAL FILE
-            os.makedirs(input_dir, exist_ok=True)
-            moved_path = os.path.join(input_dir, os.path.basename(file))
-            shutil.move(file, moved_path)
-            print(f"  Moved original file to: {moved_path}")
+            # 2. MOVE OR DELETE ORIGINAL FILE
+            if delete_original:
+                os.remove(file)
+                print(f"  Deleted original file: {file}")
+            else:
+                os.makedirs(input_dir, exist_ok=True)
+                moved_path = os.path.join(input_dir, os.path.basename(file))
+                shutil.move(file, moved_path)
+                print(f"  Moved original file to: {moved_path}")
 
             # 3. RENAME MP4
             if is_same_file:
