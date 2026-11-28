@@ -31,7 +31,7 @@ Record a compact concept table in the shared brief: concept ID, paired title, vi
 
 Choose differences that a viewer can understand: a relationship or conflict, a concrete consequence, an illustrative contrast, or an object/event actually supported by the video. Do not force every concept to use a different subject, lens, color, or layout. Different colors alone are not a useful three-concept test.
 
-Follow the shared defaults for host use, characters, closed-mouth expressions, no overlay text, visual identity, and source authenticity. Use an appropriate emotional intensity, not compulsory maximum shock. If no relevant face belongs in a concept, use another clear subject.
+Follow the shared defaults for host use, characters, closed-mouth expressions, baked-in English headline, visual identity, and source authenticity. Use an appropriate emotional intensity, not compulsory maximum shock. If no relevant face belongs in a concept, use another clear subject.
 
 A visual may show the same character or idea named in the title. Its additional contribution should clarify a stake, contrast, consequence, or unanswered question.
 
@@ -59,8 +59,8 @@ Inspect full-resolution results and a small-display comparison of the variants.
 - Compare variants for meaningful hypotheses. Reusing a character, brand color, or source moment is permitted when the audience promise differs.
 - Follow the shared revision budget. Report an unresolved issue rather than repeatedly regenerating without limit.
 - For a local mistake such as an eye color, facial marking, costume, or unwanted prop, prefer a targeted edit when the tool supports it. Name the correction and preserve the accepted pose, composition, lighting, and unrelated characters. Regenerate the scene only when its concept or composition needs broader repair.
-- Export the shared long-thumbnail master profile. Make smaller convenience exports only when useful or requested. Verify actual resolution, aspect ratio, file size, and visible crop; identify resizing rather than claiming added native detail.
-- Use <base>-thumb-1.jpg, <base>-thumb-2.jpg, and <base>-thumb-3.jpg (or .png), aligned with concept IDs. In title-only or single-asset mode, save only the image actually needed.
+- Export the shared long-thumbnail master profile. Deliver the three 1920 × 1080 JPGs for a standard package. Verify actual resolution, aspect ratio, file size, and visible crop; identify resizing rather than claiming added native detail.
+- Use <base>-thumb-1.jpg, <base>-thumb-2.jpg, and <base>-thumb-3.jpg, aligned with concept IDs. In title-only or single-asset mode, save only the image actually needed.
 - If convenience exports are made, append an explicit resolution suffix and keep the master distinct.
 - Keep the native generated original separately from resized exports and record the shared export fields. Save the final title mapping, output paths, and per-image inspection results in the shared packaging brief.
 

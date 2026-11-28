@@ -6,6 +6,9 @@ Use the conversation history or attached script/SRT source files as your only so
 OUTPUT LANGUAGE
 Detect the dominant language of the source material and write everything in that language. Proper nouns stay as-is.
 
+ENGLISH SDR SHORTS BATCH
+When processing a folder of English SDR Shorts, use each eligible render's own spoken content. Write one finished English Instagram caption with clip-specific topic tags to `instagram/<exact-render-stem>-instagram.txt` under the requested render folder. Exclude standalone outros unless requested. Save paste-ready plain text. Give each platform its own hook and wording. Apply the single-caption style and length checks below. The standalone response format, three-option checks and alt-text requirement applies only outside this batch mode.
+
 WHAT TO PRODUCE
 1. Top 3 distinct Instagram caption options (each with readable line breaks and its own unique 3–5 hashtag line)
 2. Alt text for the accompanying image or Reel

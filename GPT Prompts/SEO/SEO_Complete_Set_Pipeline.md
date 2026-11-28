@@ -24,14 +24,15 @@ Honor the user's requested action before entering any phase. Discussing, auditin
 
 Accept any user input pointing to a project root, a render/output folder (`06_Renders/`, `o/`, `output/`, `v/`, `V/`), a rendered video file, or a specific `<base>.srt` file, and resolve:
 
-1. **Target Output Directory, Video & Stem (`<out_dir>`, `<video_path>`, `<base>`):**
-   - Locate the target rendered video (`<base>.mp4` / `.mkv` / `.mov`) and/or root `<base>.srt` (e.g., `1. Godzilla Minus Zero 24p HDR.mp4`, `1. Assembly 24p HDR.srt`, ignoring already-generated `*-en.srt`, `*-zh.srt`, `*-id.srt` language variants).
+1. **Target Output Directory, Video, SEO Directory & Stem (`<out_dir>`, `<seo_dir>`, `<video_path>`, `<base>`):**
+   - Locate the target rendered video (`<base>.mp4` / `.mkv` / `.mov`) and/or root `<base>.srt` (e.g., `1. Godzilla Minus Zero 24p HDR.mp4`, `1. Assembly 24p HDR.srt`, ignoring already-generated `*-en.srt`, `*-zh.srt`, `*-id.srt` language variants). When both `*-top.mp4` and `*-bot.mp4` exist in `06_Renders/`, default to `*-top.mp4` unless the user specifies otherwise.
+   - Resolve `<seo_dir>`: in a numbered project, use or create `08_SEO/` and save root `.srt` deliverables in `<out_dir>` (`06_Renders/`) and root multi-platform SEO deliverables (`-youtube.txt`, `-youtube.json`, `-bilibili.txt`, `-bsky.txt`, `-instagram.txt`, `-patreon.txt`, `-tiktok.txt`, `-tumblr.txt`) in `08_SEO/`. Otherwise set `<seo_dir>` equal to `<out_dir>` (or when the user explicitly requests saving SEO beside the video).
    - Detect any *existing* mirrored output folders in the project (e.g., `output/`, `o/`, `v/`) so deliverables are mirrored cleanly at the end—**never create new unused sibling folders** (especially never invent an `o/` folder if none exists).
 2. **Transcripts & Ground-Truth Reference Inputs (`<proj_dir>` / `01_Docs/` / `03_Transcripts/` / `04_Timelines/Markers/`):**
    - Resolve `<json_dir>`: use `03_Transcripts/` if that directory exists (keeping `<out_dir>` clean for subtitles and uploader/SEO files), otherwise use `<out_dir>`.
    - Check whether verified `<json_dir>/<base>_words.json` (`aligned_with_whisperx: true`) and `<out_dir>/<base>.srt` already exist.
    - Locate any spoken monologue/script (`*monologue*.txt`, `*.md`, or `*essay*.txt` at project root or `01_Docs/`).
-   - Locate any timeline chapter marker file (`*chapter_markers*.edl`) for verified `MM:SS` chapter timestamps and labels.
+   - Locate any timeline chapter marker file (`*chapter_markers*.edl`) as candidate `MM:SS` chapter beats. Strip any `01:00:00:00` DaVinci Resolve timeline offset, cross-check every marker against `<json_dir>/<base>_words.json`, and drop or adjust any marker falling at or past the final rendered video's actual duration.
 3. **Optional Shorts Subfolders Check:**
    - Check whether chapter-split Shorts folders exist (e.g., `1440p/`, `1080p/`, `Shorts/`). Do NOT run Shorts generation unless those subfolders already exist.
 
@@ -68,7 +69,7 @@ Outputs in `<out_dir>`:
 
 ## PHASE 2: MULTILINGUAL SUBTITLES (`-zh` & `-id`)
 
-Using the corrected `<base>-en.srt` from Phase 1 (maintaining exact `1..N` indices and millisecond timestamps):
+Run the translations requested for this release. For an unspecified multilingual set use both profiles below. For English plus Chinese, run only the Simplified Chinese profile. Use the corrected `<base>-en.srt` from Phase 1 (maintaining exact `1..N` indices and millisecond timestamps):
 
 1. **Simplified Chinese (`-zh` suffix ONLY—never `-cn`):**
    - Load and execute: `../SRT_Translate_ZH.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SRT_Translate_ZH.md`)
@@ -79,51 +80,51 @@ Using the corrected `<base>-en.srt` from Phase 1 (maintaining exact `1..N` indic
 
 ---
 
-## PHASE 3: MULTI-PLATFORM SEO SUITE (ROOT VIDEO)
+## PHASE 3: MULTI-PLATFORM SEO SUITE (ROOT VIDEO → `<seo_dir>`)
 
-Using `<base>-en.srt` as the Primary Source—supplemented by the reference monologue spelling, `*chapter_markers*.edl` timestamps, or exact paragraph/beat timestamps in `<json_dir>/<base>_words.json`—load and execute each prompt in `f:\GitHub\Small-Scripts\GPT Prompts\SEO\`:
+Using `<base>-en.srt` as the Primary Source—supplemented by the reference monologue spelling, offset-normalized `*chapter_markers*.edl` beats cross-checked against `<json_dir>/<base>_words.json` and trimmed to the actual render duration—load and execute each prompt in `f:\GitHub\Small-Scripts\GPT Prompts\SEO\` and save outputs inside `<seo_dir>` (`08_SEO/` in numbered projects, otherwise the resolved destination):
 
-For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use the exact target render and its corrected transcript. Keep approved title choices and optional title-thumbnail handoffs synchronized through <base>-youtube-packaging.md. Research and QA notes stay outside uploader JSON. This metadata phase does not implicitly authorize thumbnail generation.
+For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use the exact target render and its corrected transcript. Keep approved title choices and optional title-thumbnail handoffs synchronized through `<seo_dir>/<base>-youtube-packaging.md`. Research and QA notes stay outside uploader JSON. This metadata phase does not implicitly authorize thumbnail generation.
 
 1. **YouTube Long-Form Text:**
    - Call `./SEO_yt_Long.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_yt_Long.md`)
-   - Save as: `<base>-youtube.txt`
+   - Save as: `<seo_dir>/<base>-youtube.txt`
 2. **YouTube Uploader JSON Sidecar (`yt.py` compatible):**
    - Call `./SEO_yt_JSON.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_yt_JSON.md`)
    - Pass mode=long and the approved five-block YouTube text. Serialize it without independently rewriting the title or description.
-   - Save as: `<base>-youtube.json` *(Title 1 matches `<base>-youtube.txt`; hashtags live strictly inside `"hashtags"` array and NEVER duplicated inside `"description"`)*
+   - Save as: `<seo_dir>/<base>-youtube.json` *(Title 1 matches `<base>-youtube.txt`; hashtags live strictly inside `"hashtags"` array and NEVER duplicated inside `"description"`)*
 3. **Bilibili (Simplified Chinese):**
    - Call `./SEO_BiliBili.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_BiliBili.md`)
-   - Save as: `<base>-bilibili.txt`
+   - Save as: `<seo_dir>/<base>-bilibili.txt`
 4. **Bluesky:**
    - Call `./SEO_Bsky.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Bsky.md`)
-   - Save as: `<base>-bsky.txt`
+   - Save as: `<seo_dir>/<base>-bsky.txt`
 5. **Instagram:**
    - Call `./SEO_Instagram.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Instagram.md`)
-   - Save as: `<base>-instagram.txt`
+   - Save as: `<seo_dir>/<base>-instagram.txt`
 6. **Patreon:**
    - Call `./SEO_Patreon.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Patreon.md`)
-   - Save as: `<base>-patreon.txt`
+   - Save as: `<seo_dir>/<base>-patreon.txt`
 7. **TikTok:**
    - Call `./SEO_Tiktok.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Tiktok.md`)
-   - Save as: `<base>-tiktok.txt`
+   - Save as: `<seo_dir>/<base>-tiktok.txt`
 8. **Tumblr:**
    - Call `./SEO_Tumblr.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Tumblr.md`)
-   - Save as: `<base>-tumblr.txt`
+   - Save as: `<seo_dir>/<base>-tumblr.txt`
 
 ### OPTIONAL PHASE 3B: CHAPTER-SPLIT SHORTS (IF PRESENT OR REQUESTED)
 
-1. **Rendered Shorts Subfolders (`1440p/`, `1080p/`, `Shorts/` present):**
-   Process each Short `<short_stem>`:
-   - If a Short `.mp4`/`.mkv` lacks a local `.srt`, run `./SEO_Transcribe_Video.md` on that Short first.
-   - Call `./SEO_yt_Short.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_yt_Short.md`) → `<short_stem>-youtube_shorts.txt`
-   - Call `./SEO_Tiktok.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Tiktok.md`) → `<short_stem>-tiktok.txt`
-   - Call `./SEO_Instagram.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Instagram.md`) → `<short_stem>-instagram.txt`
-   - If an excerpt requires an uploader JSON sidecar, call `./SEO_yt_JSON.md` with its approved copy and exact rendered stem. Use `mode=short` only for an actual intended YouTube Short; a horizontal chapter excerpt is not automatically eligible because its folder is called Shorts. Use the matching copy mode and source transcript.
+1. **Rendered Shorts Subfolders (`1440p/`, `1080p/`, `Shorts/` present, e.g. `1080p/HDR/en/` or `1080p/SDR/en/`):**
+   - When multiple render variants coexist in the same Shorts folder (e.g., `Hybrid_Duo_Horz_Stacked_HD_` vs `Vertical_Hybrid_Duo_Seam_Hardsub_HD_`), enumerate the actual video files in the requested folder and apply the requested variant filter to their stems. Exclude standalone outros and sign-offs regardless of duration or subtitle availability unless explicitly requested. Preserve substantive clips that include a sign-off.
+   - Route English HDR Shorts to YouTube and English SDR Shorts to TikTok and Instagram by default. Honor narrower requests and explicit platform selections. For each eligible render use its complete filename stem, including numbering, punctuation, and variant tokens. Run only the applicable steps below.
+     - If a Short `.mp4`/`.mkv` lacks a local `.srt`, run `./SEO_Transcribe_Video.md` on that Short first.
+     - Call `./SEO_yt_Short.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_yt_Short.md`) and `./SEO_yt_JSON.md` (`mode=short`) → save uploader sidecar directly in the Shorts folder as `<short_stem>-youtube.json` *(and save `<short_stem>-youtube_shorts.txt` beside it when full 5-block copy is requested; use `mode=short` only for an actual intended YouTube Short—a horizontal chapter excerpt is not automatically eligible because its folder is called Shorts)*.
+     - Call `./SEO_Tiktok.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Tiktok.md`) → save inside `<shorts_dir>/tiktok/<short_stem>-tiktok.txt`.
+     - Call `./SEO_Instagram.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Instagram.md`) → save inside `<shorts_dir>/instagram/<short_stem>-instagram.txt`.
 
 2. **Pre-Split / Single-File Chapter Shorts JSON (`*chapter_markers*.edl` present & one combined JSON requested):**
    When the user asks for chapter-split Shorts metadata as one JSON file from the root video (`<base>-en.srt` + `*chapter_markers*.edl`):
-   - Parse 24 fps `[start, end)` intervals from `*chapter_markers*.edl` (skip `< 10s` `Outro` / sign-off markers unless requested).
+   - Parse 24 fps `[start, end)` intervals from `*chapter_markers*.edl` (strip any `01:00:00:00` Resolve offset and skip standalone outro / sign-off markers unless requested).
    - Slice `<base>-en.srt` cues by cue midpoint into per-chapter transcripts so each chapter is authored strictly from its own spoken lines.
    - Author each chapter via `./SEO_yt_Short.md` and serialize all chapters together via `./SEO_yt_JSON.md` (`mode=short`, batch array mode).
    - Save as `<base>-shorts.json` matching the source video stem (or `main.json` if `yt.py` auto-discovery is requested).
@@ -131,6 +132,10 @@ For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use t
 ### OPTIONAL PHASE 3C: YOUTUBE THUMBNAILS (ONLY WHEN REQUESTED)
 
 Do not generate thumbnails merely because this metadata pipeline is running. When the user includes thumbnail generation in the task, read and follow ../Thumbnail/SEO_Thumbnail_Long.md or ../Thumbnail/SEO_Thumbnail_Short.md as appropriate, together with ./YouTube_Packaging_Common.md. Pass the approved or provisional title concepts through the shared packaging brief. Keep the selected/default title synchronized with the text and JSON sidecars. Follow the child's current export profile, testing mode, and revision budget; do not insert a cover frame or edit a video from a thumbnail task.
+
+### PHASE 3D: YOUTUBE VIDEO QUIZ (COMPLETE SET OR EXPLICIT REQUEST)
+
+For the complete release set or an explicit video quiz request, load and follow `./YouTube_video-quiz-prompt.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\YouTube_video-quiz-prompt.md`) using the finished `<base>-en.srt` for timing and the episode or other source material for fact checks when available. Save the English copy sheet as `<seo_dir>/<base>-youtube-quiz.html`. Verify ten questions with seven functioning copy fields each.
 
 ---
 
@@ -142,15 +147,16 @@ Before reporting completion, run a single script-based verification pass checkin
    - Parse `<json_dir>/<base>_words.json` via `json.loads()`.
    - Verify `aligned_with_whisperx == True`, `word_count == len(words)`, zero inverted timestamps (`end < start`), and zero non-monotonic word timestamps (`words[i].start >= words[i-1].start`).
 2. **Subtitle Structural Integrity:**
-   - Assert exact `1..N` block count, sequential numbering, and identical millisecond timestamps across `<base>.srt`, `<base>-en.srt`, `<base>-zh.srt`, and `<base>-id.srt`.
+   - Assert exact `1..N` block count, sequential numbering, and identical millisecond timestamps across the canonical English SRT, its byte-identical `-en.srt` sidecar, and each requested translation.
    - Assert Chinese subtitle filename uses `-zh.srt` (zero `-cn.srt` files created).
 3. **YouTube JSON & `yt.py` Pipeline Check:**
    - Parse `<base>-youtube.json` cleanly via `json.loads()`.
    - When `<base>-shorts.json` (or `main.json`) is generated, also parse it as a JSON array, verify unique non-empty `"filename"` values on every entry, and validate every element against `./SEO_yt_JSON.md` (`mode=short` batch) and `./YouTube_Packaging_Common.md`.
    - Execute the validation contract in ./SEO_yt_JSON.md and ./YouTube_Packaging_Common.md: exact schema/types, selected-title equality, reconstructed-description equality, assembled-description encoding budget, no duplicate terminal hashtags, and sanitizer-compatible tags with correct effective platform length. Use the appropriate long/short source prompt; do not duplicate old tag quotas or description targets here.
+   - Compare the set of eligible render stems with the actual requested outputs on disk. Parse each Short’s own uploader object. Open each requested JPG, check dimensions and visible headline, and verify separate TikTok and Instagram captions for each requested SDR clip. Report missing or mismatched paths individually.
 4. **Per-Platform Constraint Check:**
    - Verify hard limits and output layouts owned by each called prompt, and review faithful thesis polarity and repetitive phrasing. For YouTube, distinguish platform/uploader failures from soft editorial preferences; a character-count script does not establish hook quality, visual accuracy, or audience response.
 5. **Existing-Folder Mirroring:**
-   - If the project already has mirrored output folders (e.g., both `output/` and `o/` or `v/`), sync all generated subtitle and SEO files cleanly to those existing sibling folders without creating new directories.
+   - If the project already has mirrored output folders (e.g., both `output/` and `o/` or `v/`), sync main-video subtitle and SEO files cleanly to those existing sibling folders without creating new directories.
 6. **Final Report:**
    - Summarize deliverables on disk with the environment's supported clickable file links, word/block counts, key term repairs, chapter source, and validation results.

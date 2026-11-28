@@ -27,7 +27,7 @@ Read ./YouTube_Packaging_Common.md from disk and follow its action mode, source 
 - Offer three genuinely useful alternatives, usually search-led, curiosity-led, and hybrid when the source supports those distinctions. Do not manufacture three unsupported claims.
 - Use emojis, numbers, questions, parentheses, and punctuation only when they improve the promise. No compulsory trailing emoji, numbered framing, or structural punctuation ban.
 - Preserve thesis direction. Avoid sensational promises of evidence, secret access, or a transformation the video does not supply.
-- For each title, develop its visual partner in the shared brief using available source imagery. Apply the shared visual preferences; do not automatically request a face or text.
+- For each title, develop its visual partner in the shared brief using available source imagery. Apply the shared visual preferences; record the short headline that complements the title and verify that each angle has its own source-supported payoff.
 - Distinguish package, thumbnail-only, and title-only testing as defined in the shared rules. Alternative titles are candidates, not claims of measured superiority.
 - A confirmed title takes precedence over a newly generated alternative. Record the selected title as the default; otherwise Title 1 is provisional.
 

@@ -9,7 +9,7 @@ Read ./YouTube_Packaging_Common.md from disk. It owns mode handling, source fide
 ## Inputs and mode
 
 - Required: approved five-block output from ./SEO_yt_Long.md or ./SEO_yt_Short.md, or equivalently explicit approved title, description, hashtags, and tags.
-- Accept mode=long or mode=short, exact target stem, and the shared packaging brief if present. Also accept batch=true (or batch Shorts array mode) when serializing multiple chapter-split Shorts into one `yt.py`-compatible `<base>-shorts.json` or `main.json` array.
+- Accept mode=long or mode=short, exact target stem, and the shared packaging brief if present. For a folder of rendered Shorts, write one single-upload object per eligible video beside that render as `<exact-render-stem>-youtube.json`. Preserve the complete stem. Multiple inputs alone never select array mode. Only on an explicit combined-file request accept batch=true (or batch Shorts array mode) when serializing multiple chapter-split Shorts into one `yt.py`-compatible `<base>-shorts.json` or `main.json` array.
 - Resolve mode from the approved source/brief and actual intended upload. Do not infer it from filename alone.
 - Preserve the selected/default title. For five-block input this is Title 1; it must match JSON title exactly after removing only the code fence.
 - If approved copy is missing, invoke the appropriate copy prompt within the user's authorized scope, or identify the missing input. Do not make up approval, silently write a second version, or guess the mode where it materially changes the output.

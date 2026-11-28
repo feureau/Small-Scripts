@@ -9,7 +9,7 @@ and extract/package all embedded subtitle streams alongside the output.
 - Extracts text-based subtitles to .srt files in a "srt" subfolder (English subtitles placed in "srt/English").
 - Automatically generates a combined_english.txt transcript in "srt/English" if multiple videos have English subtitles.
 - Packages image-based subtitles to .mkv files in the "srt" subfolder.
-- Original files are safely moved into an "input" folder inside their own directory by default, or deleted when --delete is passed.
+- Original files are deleted after successful conversion by default (pass -k / --keep / --no-delete to move them into an "input" subfolder instead).
 - New .mp4 output stays in the original file's location.
 - Gracefully handles Ctrl-C by stopping FFmpeg and cleaning up partial files.
 """
@@ -389,8 +389,8 @@ def parse_arguments():
         help="Total audio bitrate for the AAC encoder (e.g., 640k, 1536k). Default: 1536k"
     )
     parser.add_argument(
-        "--delete", "--delete-original", action="store_true", dest="delete_original",
-        help="Delete the original file after successful conversion instead of moving it to the 'input' subfolder."
+        "-k", "--keep", "--no-delete", action="store_true", dest="keep_original",
+        help="Keep the original file by moving it to the 'input' subfolder instead of deleting it after conversion."
     )
     return parser.parse_args()
 
@@ -404,7 +404,7 @@ def main():
     desired_layout = args.layout
     downmix_method = args.downmix
     audio_bitrate = args.bitrate
-    delete_original = args.delete_original
+    keep_original = args.keep_original
     channels = calculate_channel_count(desired_layout)
 
     audio_encoder = "aac_mf"
@@ -545,20 +545,29 @@ def main():
             continue
 
         if proc.returncode == 0:
+            if not (os.path.isfile(current_output_file) and os.path.getsize(current_output_file) > 0):
+                print(f"\nError processing {file}: output file is missing or empty; original file was not modified.")
+                failed_items.append({
+                    "source": file,
+                    "status": "empty_output",
+                    "reason": "FFmpeg exited with code 0 but output file is missing or empty."
+                })
+                continue
+
             print(f"\nSuccessfully converted to MP4.")
             
             # 1. EXTRACT SUBTITLES
             extract_subtitles_hybrid(file, file_dir, base)
 
             # 2. MOVE OR DELETE ORIGINAL FILE
-            if delete_original:
-                os.remove(file)
-                print(f"  Deleted original file: {file}")
-            else:
+            if keep_original:
                 os.makedirs(input_dir, exist_ok=True)
                 moved_path = os.path.join(input_dir, os.path.basename(file))
                 shutil.move(file, moved_path)
                 print(f"  Moved original file to: {moved_path}")
+            else:
+                os.remove(file)
+                print(f"  Deleted original file: {file}")
 
             # 3. RENAME MP4
             if is_same_file:

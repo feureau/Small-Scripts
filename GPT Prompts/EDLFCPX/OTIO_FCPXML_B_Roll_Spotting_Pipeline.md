@@ -131,38 +131,8 @@ Generate the editorial B-roll plan (`03_Transcripts/broll_plan.json`) and 5-colu
 - **Bottom-of-Track Rule**: Always append `<enabled>TRUE|FALSE</enabled>` and `<locked>FALSE</locked>` at the **END** of every `<track>` (after all `<clipitem>` elements) so Resolve respects `V1/V2=TRUE` and `V3=FALSE`.
 - Emit `<sourcetrack><trackindex>25</trackindex></sourcetrack>` on `A5` and `<trackindex>31</trackindex>` on `A6`, linked `1:1` with `V3`. *(State explicitly in your final handoff that Resolve flattens `.xml` audio tracks, whereas `.otio` preserves true `5.1` + `Ch 25`/`31`.)*
 
-#### 3. Assemble Directly into the Studio `.drt` Template Timeline (DaVinci Resolve MCP / `DaVinciResolveScript`)
-When assembling or updating a project inside DaVinci Resolve (via the `DaVinci Resolve` MCP `run_script` tool—or falling back cleanly to the official `DaVinciResolveScript` module in `C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting\Modules` if the MCP tool is disconnected while Resolve is open):
-- **Mandatory `.drt` Template Import (NEVER `CreateEmptyTimeline`)**:
-  - If creating a new project, name it after `<proj_dir>` and set `timelineResolutionWidth="1920"`, `timelineResolutionHeight="1080"`, `timelineFrameRate="24"`, `timelinePlaybackFrameRate="24"`.
-  - Organize source media into Media Pool bins (`02_Footage/Camera` for A-roll MKVs, `02_Footage/B-Roll` for referenced B-roll files, and `04_Timelines` for timelines).
-  - **Always import `f:\GitHub\Small-Scripts\DaVinci Resolve\1. Assembly 24p HDR.drt`** (or the matching `SDR` / `60p` studio `.drt`) into `04_Timelines` via `mp.ImportTimelineFromFile(...)`, call `project.SetCurrentTimeline(tl)`, and immediately rename it by replacing `"Assembly"` with the project name (`tl.SetName(tl.GetName().replace("Assembly", project.GetName()))`, e.g., `1. 2026-11-24 - District 8 Hospital Helper 24p HDR`) so all `12` video tracks, `13` Fairlight audio tracks (`dolbyatmos5.1.2` `A1–A4`, `Vocal 1` `A5`, `Vocal 2` `A6`), buses, and HDR color settings are preserved. **Never call `mp.CreateEmptyTimeline(...)` unless the user explicitly asks for a blank non-template timeline.**
-  - **CRITICAL — Deliver Render `TargetDir` Must Be Set & Verified AFTER Timeline Activation**:
-    - Calling `project.SetRenderSettings({"TargetDir": ...})` before activating the `.drt` timeline is dropped/reset by Resolve. Always call `ok_render = project.SetRenderSettings({"TargetDir": r"<proj_dir>\06_Renders"})` **after** `project.SetCurrentTimeline(tl)` (and re-apply before `SaveProject()`), verifying via a temporary render job (`AddRenderJob` $\rightarrow$ check `TargetDir` $\rightarrow$ `DeleteRenderJob`).
-- **10s MCP Timeout Batching Guard**:
-  - `mp.ImportMedia(...)`: batch `<= 5–6` large MKV/MP4 files per call.
-  - `mp.AppendToTimeline(...)`: batch `<= 36–45` B-roll cues (`<= 72–90` video+audio items) or `<= 35` A-roll events per call.
-  - `tl.SetClipsLinked(...)`: batch `<= 90` pairs per call.
-- **Dynamic Multi-Stream `SetAudioMapping` (Zero Commentary / Multi-Stream Spill)**:
-  - **NEVER hardcode `"embedded_audio_channels": 6`** on B-roll files! Blu-ray/movie `.mp4`/`.mkv` rips frequently embed `2–4` 6-channel streams (`12`, `18`, or `24` total channels — director commentary, foreign dubs, stereo downmix); hardcoding `6` returns `False` and spills commentary streams onto `A3–A8`.
-  - On **every** imported B-roll `MediaPoolItem`, dynamically inspect `orig = json.loads(mpi.GetAudioMapping())`, read `emb = orig.get("embedded_audio_channels", 6)` and primary stream channel count (`6` $\rightarrow$ `[1,2,3,4,5,6]` `"5.1"`, `2` $\rightarrow$ `[1,2]` `"Stereo"`, `1` $\rightarrow$ `[1]` `"Mono"`), map **only track `"1"`**, and assert `ok is True` **before** appending:
-    ```python
-    orig = json.loads(mpi.GetAudioMapping())
-    emb = orig.get("embedded_audio_channels", 6)
-    ok = mpi.SetAudioMapping(json.dumps({
-        "embedded_audio_channels": emb,
-        "linked_audio": {},
-        "track_mapping": {"1": {"channel_idx": [1,2,3,4,5,6], "mute": False, "type": "5.1"}}
-    }))
-    assert ok, f"SetAudioMapping failed on {mpi.GetName()}"
-    ```
-  - Apply the same pre-append `SetAudioMapping` on the 36-ch Camera MKV (`"1": {"channel_idx": [25], "mute": False, "type": "Mono"}`, plus `"2": {"channel_idx": [31], "mute": False, "type": "Mono"}` when `0:a:5` has active signal `> -50.0 dB`) so `AppendToTimeline` (`trackIndex=5, mediaType=2`) populates `A5` (`Vocal 1`) and `A6` (`Vocal 2`) cleanly with **zero spill** onto `A7–A10` (and delete any residual items on `A3`/`A4`/`A7–A10` if refreshing an older timeline).
-- **Non-Destructive B-Roll Refresh**: When regenerating B-roll on an already-assembled timeline, duplicate a backup timeline first, then delete **only** `V1`/`V2` and `A1`/`A2`, leaving `V5`/`A5`/`A6` (A-roll), `V8` adjustment clips, and `Blue` markers intact.
-- **Explicit Linking, Disabled `V5` Camera Track, Markers & Save**:
-  - Link `(V1, A1)`, `(V2, A2)`, and `(V5, A5[, A6])` via `tl.SetClipsLinked(..., True)`.
-  - **Disable `V5` (`tl.SetTrackEnable("video", 5, False)`)** when A-roll is tucked on `V5` so `V1`/`V2` checkerboard B-roll is visible underneath `V8` look/adjustment clips (`V1`, `V2`, and `V8` remain enabled).
-  - When applying `04_Timelines/Markers/<stem>_chapter_markers.edl` (`00:00:00:00`-based to match `1. Assembly 24p HDR.drt` `start=0`, or legacy `01:00:00:00`), compute `tc_offset` dynamically against `tl.GetStartFrame()` (`-86400` if `markers[0][0] >= 86400 and tl.GetStartFrame() == 0`) so markers always snap cleanly (`unsnapped=[]`). If a spoken CTA/sign-off exists at the end of `[MY EDIT SRT]`, ensure a closing `Outro` marker is snapped to that CTA cut boundary; if no CTA exists, never invent a dummy `Outro` marker.
-  - Verify `0` gaps and `0` overlaps across `V1+V2` (`0..total_edited_frames`) and `V5`/`A5`, `0` spill on `A3`/`A4`/`A7+` (checking `max(it.GetEnd())` on `V1`/`V2`/`V5` rather than `tl.GetEndFrame()` alone, since pre-built `.drt` Adjustment Clips on `V8` may extend past `total_edited_frames`), and save via **`resolve.GetProjectManager().SaveProject()`**.
+#### 3. Assemble Directly into the Studio `.drt` Template Timeline (Shared Resolve Prompt Delegation)
+When assembling or refreshing this plan directly inside DaVinci Resolve Studio (creating a new project from `1. Assembly 24p HDR.drt`, configuring Deliver `TargetDir`, importing & mapping multi-stream B-roll/OBS audio without commentary spill, placing checkerboard `V1`/`V2` + `A1`/`A2` under disabled `V5`, applying `00:00:00:00` markers, and verifying/saving), follow **`DaVinci Resolve/DVR_Timeline_Assembly_From_Plan.md` — Mode 1 (Full `100%` Checkerboard B-Roll)**.
 
 ---
 

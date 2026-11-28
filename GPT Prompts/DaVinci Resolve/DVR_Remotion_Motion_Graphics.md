@@ -96,7 +96,11 @@ Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V
    - Supporting Labels: `Inter` or `DM Sans`.
 
 3. **Tactile Multi-Layered Surfaces, Anti-Slop Restraint & Diagrammatic / Kinetic Tier C Variety**:
-   - **Root `<AbsoluteFill>` Transparency**: Tier A and Tier B MUST keep `backgroundColor: "transparent"` (`background="transparent"` on `@remocn` components) so `aroll_track` (`V5`/`V1`) stays visible; Tier B sits at `left: 50–72px`, `top: 150px`, `width: round(640 * scale_factor)` so centered speakers (`x >= 605px` on `1440x1080`) remain unobstructed.
+   - **Root `<AbsoluteFill>` Transparency**: Tier A and Tier B MUST keep `backgroundColor: "transparent"` (`background="transparent"` on `@remocn` components) so `aroll_track` (`V5`/`V1`) stays visible underneath.
+   - **Responsive Dual-Format (`16:9` + `9:16`) Layout Rules (`isVertical = height > width`)**: Every Tier A, Tier B, and Tier C component MUST read `const { width, height } = useVideoConfig(); const isVertical = height > width;` from the exact same `src/scenes.json` so any project cleanly renders both Horizontal and Vertical overlays without duplicating copy or timing:
+     - **Tier A (`TierABanner`)**: In `16:9`, wide top bar (`top: 48px`, `left: 76px`, `right: 76px`). In `9:16` (`1080x1920`), compact centered top-safe banner (`top: 160px`, `left: 60px`, `right: 60px`, clearing top status & right `15%` platform buttons).
+     - **Tier B (`TierBCard`)**: In `16:9`, Left-Third card (`left: 50–72px`, `top: 150px`, `width: round(640 * scale_factor)` keeping centered speakers `x >= 605px` unobstructed). In `9:16`, full-width upper-safe card (`left: 60px`, `right: 60px`, `top: 180px`, mobile-readable typography >= `24px` labels / `56px+` hero numerals, staying completely above the speaker's face / split seam and clear of right-edge platform buttons).
+     - **Tier C (`TierCScene`)**: In `16:9`, horizontal 2/3-column comparisons, timelines, and splits. In `9:16`, switch grids/rows to **`flexDirection: "column"`** stacks with centered typography over full-bleed `1080x1920` `@remocn/topo-lines` / shader grounds.
    - **Editorial Restraint & Anti-Slop Quality Bar (`remocn` Craft Rules)**:
      - **One Accent Color Per Composition / Act**: Keep 90% of the frame neutral (`#070A11` obsidian, `#F8FAFC` / `#E2E8F0` ink, subtle `1px` hairlines) and apply **one** semantic accent (`#38BDF8` Cyan, `#F59E0B` Amber, `#F43F5E` Crimson, or `#10B981` Emerald) **strictly to the single emphasized word, active numeral, or highlight mark**—never multi-rainbow word tinting.
      - **Sentence Case Kinetic Type & Zero Neon Glow Blobs**: Set kinetic statements and headlines in **sentence case** (reserve ALL-CAPS strictly for `22–26px` eyebrow pills/footers); never place large saturated radial glow-blobs behind headings or gradient text fills.
@@ -135,13 +139,15 @@ Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V
      $$Y_{\text{px}} = Y_{\text{bottom}} - \left(\frac{\text{Value} - \text{Val}_{\min}}{\text{Val}_{\max} - \text{Val}_{\min}}\right) \times \text{ChartHeight}$$
    - Include dashed reference gridlines, glowing SVG gradient fills, peak/trough callout pills, and concrete source citations.
 
-4. **Hyphen-Only `<Composition id>`, `--gl=angle` WebGL Support & Pre-Bundled ProRes 4444 Rendering**:
-   - **Hyphen-Only Remotion IDs**: Remotion rejects underscores (`_`) in `<Composition id>`. Always normalize IDs in `Root.tsx` (`id={sc.comp_id.replace(/_/g, "-")}`), while `.mov` filenames may preserve underscores (`<comp_id>.mov`).
-   - Verify prototypes via `npx remotion still --gl=angle` into `<qa_dir>/` and inspect via `read_file`.
+4. **Hyphen-Only Dual `<Composition id>`, `--gl=angle` WebGL Support & Pre-Bundled ProRes 4444 Rendering**:
+   - **Hyphen-Only Remotion IDs & Dual Registration (`16:9` + `9:16`)**: Remotion rejects underscores (`_`) in `<Composition id>`. In `Root.tsx`, normalize IDs and always register BOTH the horizontal composition (`id={sc.comp_id.replace(/_/g, "-")}`, `width={tl_w}`, `height={tl_h}`) AND its responsive vertical counterpart (`id={`${sc.comp_id.replace(/_/g, "-")}-Vertical`}`, `width={1080}`, `height={1920}`) using the same `scenes.json` props and `durationInFrames`.
+   - Verify prototypes via `npx remotion still --gl=angle` into `<qa_dir>/` and inspect via `read_file` (checking both `16:9` and `-Vertical` prototypes whenever dual-format is requested).
    - **One-Time Bundle + Fast Batch Render (`--gl=angle` Mandatory for Shaders/Effects)**: Set `Config.setChromiumOpenGlRenderer("angle")` in `remotion.config.ts` and pass `--gl=angle` on CLI renders so `@remocn/gsh` WebGL2 grounds, shaders, and canvas effects never render black:
      ```bash
      npx remotion bundle src/index.ts
      npx remotion render build <hyphen-comp-id> "<mg_renders_dir>/<comp_id>.mov" --gl=angle --image-format=png --pixel-format=yuva444p10le --codec=prores --prores-profile=4444
+     # On demand for DVR_Dual_Format_Horizontal_Vertical.md (or upfront when dual-format is requested):
+     npx remotion render build <hyphen-comp-id>-Vertical "<mg_dir>/renders_vertical/<comp_id>.mov" --gl=angle --image-format=png --pixel-format=yuva444p10le --codec=prores --prores-profile=4444
      ```
 
 ---

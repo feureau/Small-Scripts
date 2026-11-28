@@ -225,9 +225,12 @@ import logging
 import shutil
 import glob
 import math
+import mimetypes
 import random
 import threading
 import time as _time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from copy import deepcopy
 from pathlib import Path
 from datetime import datetime, timedelta, time, timezone
@@ -262,6 +265,19 @@ UPLOADED_LOGS_SUBFOLDER = "logs"
 LOG_FILE = "yt_manager.log"
 OAUTH_PORT = 0
 API_TIMEOUT_SECONDS = 60
+YOUTUBE_RESUMABLE_UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
+UPLOAD_STREAM_CHUNK_BYTES = 64 * 1024 * 1024   # 64 MB (multiple of 256 KB)
+UPLOAD_SOCKET_BLOCKSIZE = 512 * 1024           # 512 KB socket write buffer
+UPLOAD_MAX_RETRIES = 5
+DEFAULT_PARALLEL_UPLOADS = 2
+MAX_PARALLEL_UPLOADS = 3
+QUOTA_DAILY_SHARED_LIMIT = 10_000
+QUOTA_DAILY_UPLOAD_LIMIT = 100
+QUOTA_COST_VIDEO_UPDATE = 50
+QUOTA_COST_THUMBNAIL_SET = 50
+QUOTA_COST_CAPTION_INSERT = 400
+QUOTA_COST_VIDEO_LIST = 1
+TYPICAL_THUMB_POLL_CALLS = 3
 VIDEO_PATTERNS = ["*.mp4", "*.mkv", "*.avi", "*.mov", "*.wmv"]
 SUBTITLE_PATTERNS = ["*.srt", "*.sbv", "*.vtt", "*.scc", "*.ttml"]
 METADATA_EXTENSIONS = {".json"}
@@ -1023,6 +1039,134 @@ class VideoEntry:
         self.categoryId = '24'; self.videoLanguage = 'en'; self.defaultLanguage = 'en'; self.recordingDate = None; self.notifySubscribers = False; self.madeForKids = False; self.embeddable = True; self.publicStatsViewable = False; self.playlistId = ''; self.publishAt = None
 
 
+def _is_quota_error(exc) -> bool:
+    return isinstance(exc, HttpError) and ('quota' in str(exc).lower() or 'quota' in getattr(exc, 'reason', '').lower())
+
+
+def estimate_batch_quota(
+    mode: str,
+    items,
+    *,
+    scope_label: str = "",
+    dry_run: bool = False,
+    update_metadata: bool = False,
+    update_schedule: bool = False,
+    remove_schedule: bool = False,
+    update_visibility: bool = False,
+    upload_thumbnails: bool = False,
+    skip_subtitles: bool = True,
+    pool_thumbnails: bool = False,
+) -> dict:
+    """Estimate YouTube Data API v3 quota usage before running an upload or update batch."""
+    item_list = list(items or [])
+    count = len(item_list)
+    scope = scope_label or f"{count} selected"
+
+    if mode == "upload":
+        video_uploads = sum(1 for e in item_list if not getattr(e, "uploaded_video_id", None))
+        video_updates = (
+            sum(1 for e in item_list if getattr(e, "uploaded_video_id", None) and not getattr(e, "scheduled_at", None))
+            if update_schedule
+            else 0
+        )
+        caption_uploads = (
+            0
+            if skip_subtitles
+            else sum(
+                1 for e in item_list
+                if getattr(e, "subtitle_path", None) and "Subtitles" not in getattr(e, "uploaded_attachments", set())
+            )
+        )
+        thumbnail_uploads = (
+            0
+            if not upload_thumbnails
+            else sum(
+                1 for e in item_list
+                if (getattr(e, "thumbnail_path", None) or getattr(e, "thumbnail_choices", None))
+                and "Thumbnail" not in getattr(e, "uploaded_attachments", set())
+            )
+        )
+        poll_batches = math.ceil(thumbnail_uploads / 50) if (thumbnail_uploads and pool_thumbnails) else thumbnail_uploads
+        poll_units = poll_batches * TYPICAL_THUMB_POLL_CALLS * QUOTA_COST_VIDEO_LIST
+        upload_calls = video_uploads
+    else:
+        needs_video_update = bool(update_metadata or update_schedule or remove_schedule or update_visibility)
+        video_updates = count if needs_video_update else 0
+        thumbnail_uploads = sum(1 for vd in item_list if getattr(vd, "thumbnail_file_path", None)) if upload_thumbnails else 0
+        caption_uploads = 0
+        poll_units = 0
+        upload_calls = 0
+
+    write_shared_units = (
+        video_updates * QUOTA_COST_VIDEO_UPDATE
+        + caption_uploads * QUOTA_COST_CAPTION_INSERT
+        + thumbnail_uploads * QUOTA_COST_THUMBNAIL_SET
+    )
+    shared_units = write_shared_units + poll_units
+    exceeds_shared = shared_units > QUOTA_DAILY_SHARED_LIMIT
+    exceeds_uploads = upload_calls > QUOTA_DAILY_UPLOAD_LIMIT
+
+    if exceeds_shared or exceeds_uploads:
+        severity = "danger"
+    elif shared_units >= int(QUOTA_DAILY_SHARED_LIMIT * 0.8) or upload_calls >= int(QUOTA_DAILY_UPLOAD_LIMIT * 0.8):
+        severity = "warning"
+    else:
+        severity = "normal"
+
+    parts = []
+    if video_updates:
+        parts.append(f"{video_updates} update×{QUOTA_COST_VIDEO_UPDATE}={video_updates * QUOTA_COST_VIDEO_UPDATE:,}")
+    if caption_uploads:
+        parts.append(f"{caption_uploads} sub×{QUOTA_COST_CAPTION_INSERT}={caption_uploads * QUOTA_COST_CAPTION_INSERT:,}")
+    if thumbnail_uploads:
+        parts.append(f"{thumbnail_uploads} thumb×{QUOTA_COST_THUMBNAIL_SET}={thumbnail_uploads * QUOTA_COST_THUMBNAIL_SET:,}")
+    if poll_units:
+        parts.append(f"~{poll_units:,} poll")
+
+    if count == 0:
+        label_text = f"Est. Quota: 0 / {QUOTA_DAILY_SHARED_LIMIT:,} shared units (load or select videos)"
+    else:
+        breakdown = f" ({', '.join(parts)})" if parts else ""
+        upload_part = f" + {upload_calls} / {QUOTA_DAILY_UPLOAD_LIMIT} uploads" if mode == "upload" else ""
+        dry_tag = " [Dry Run: 0 spent]" if dry_run else ""
+        warn_tag = " — OVER DAILY LIMIT" if (exceeds_shared or exceeds_uploads) else ""
+        tilde = "~" if poll_units else ""
+        label_text = (
+            f"Est. Quota ({scope}): {tilde}{shared_units:,} / {QUOTA_DAILY_SHARED_LIMIT:,} shared units"
+            f"{breakdown}{upload_part}{warn_tag}{dry_tag}"
+        )
+
+    warning_lines = [
+        f"Estimated API usage for {scope} exceeds the default daily YouTube Data API quota:",
+        "",
+        f"• Shared daily pool: {shared_units:,} / {QUOTA_DAILY_SHARED_LIMIT:,} units",
+    ]
+    if parts:
+        warning_lines.append(f"  Breakdown: {', '.join(parts)}")
+    if mode == "upload":
+        warning_lines.append(f"• Daily upload bucket: {upload_calls} / {QUOTA_DAILY_UPLOAD_LIMIT} videos.insert calls")
+    warning_lines.extend(["", "Continue anyway?"])
+
+    return {
+        "mode": mode,
+        "scope": scope,
+        "count": count,
+        "dry_run": dry_run,
+        "video_updates": video_updates,
+        "caption_uploads": caption_uploads,
+        "thumbnail_uploads": thumbnail_uploads,
+        "poll_units": poll_units,
+        "write_shared_units": write_shared_units,
+        "shared_units": shared_units,
+        "upload_calls": upload_calls,
+        "exceeds_shared": exceeds_shared,
+        "exceeds_uploads": exceeds_uploads,
+        "severity": severity,
+        "label_text": label_text,
+        "warning_text": "\n".join(warning_lines),
+    }
+
+
 @dataclass(frozen=True)
 class UploadJobOptions:
     """Selection and execution options captured on the GUI thread."""
@@ -1032,6 +1176,8 @@ class UploadJobOptions:
     dry_run: bool = False
     upload_thumbnails: bool = False
     notify_subscribers: bool = False
+    max_workers: int = 1
+    pool_thumbnails: bool = False
 
 
 def calculate_default_start_time():
@@ -1144,19 +1290,45 @@ class MainApp:
 
         action_frame = ttk.LabelFrame(frm, text="Execution", padding=10)
         action_frame.pack(fill=tk.X, pady=5)
+        action_row = ttk.Frame(action_frame)
+        action_row.pack(fill=tk.X)
         self.dry_run_var = tk.BooleanVar(value=False)
-        dry_run_cb = ttk.Checkbutton(action_frame, text="Dry Run (Test Mode)", variable=self.dry_run_var)
+        dry_run_cb = ttk.Checkbutton(action_row, text="Dry Run (Test Mode)", variable=self.dry_run_var)
         dry_run_cb.pack(side=tk.LEFT, padx=(0, 15))
         self.skip_subs_var = tk.BooleanVar(value=True)
-        skip_subs_cb = ttk.Checkbutton(action_frame, text="Skip Subtitle Uploads", variable=self.skip_subs_var)
+        skip_subs_cb = ttk.Checkbutton(action_row, text="Skip Subtitle Uploads", variable=self.skip_subs_var)
         skip_subs_cb.pack(side=tk.LEFT, padx=(0, 15))
         self.update_thumbnails_var = tk.BooleanVar(value=False)
         self.upload_thumbnails_var = tk.BooleanVar(value=False)
-        self.upload_thumbs_cb = ttk.Checkbutton(action_frame, text="Upload Matched Thumbnails", variable=self.upload_thumbnails_var)
+        self.upload_thumbs_cb = ttk.Checkbutton(action_row, text="Upload Matched Thumbnails", variable=self.upload_thumbnails_var)
         self.upload_thumbs_cb.pack(side=tk.LEFT, padx=(0, 15))
+        self.pool_thumbnails_var = tk.BooleanVar(value=False)
+        self.pool_thumbnails_cb = ttk.Checkbutton(action_row, text="Pool Thumbnails at End", variable=self.pool_thumbnails_var)
+        self.pool_thumbnails_cb.pack(side=tk.LEFT, padx=(0, 15))
+        ttk.Label(action_row, text="Parallel Uploads:").pack(side=tk.LEFT, padx=(0, 4))
+        self.parallel_uploads_var = tk.StringVar(value=str(DEFAULT_PARALLEL_UPLOADS))
+        self.parallel_uploads_cb = ttk.Combobox(
+            action_row,
+            textvariable=self.parallel_uploads_var,
+            values=[str(i) for i in range(1, MAX_PARALLEL_UPLOADS + 1)],
+            width=3,
+            state="readonly",
+        )
+        self.parallel_uploads_cb.pack(side=tk.LEFT, padx=(0, 15))
         self.save_log_var = tk.BooleanVar(value=False)
-        save_log_cb = ttk.Checkbutton(action_frame, text="Save log on exit", variable=self.save_log_var)
+        save_log_cb = ttk.Checkbutton(action_row, text="Save log on exit", variable=self.save_log_var)
         save_log_cb.pack(side=tk.LEFT)
+        self.quota_label = ttk.Label(action_frame, text="Est. Quota: 0 / 10,000 shared units (load or select videos)", anchor="w")
+        self.quota_label.pack(fill=tk.X, pady=(6, 0))
+
+        for var_name in (
+            'dry_run_var', 'skip_subs_var', 'upload_thumbnails_var', 'update_thumbnails_var',
+            'pool_thumbnails_var', 'update_metadata_var', 'update_schedule_var',
+            'remove_schedule_var', 'update_visibility_var',
+        ):
+            var = getattr(self, var_name, None)
+            if var is not None:
+                var.trace_add("write", lambda *_: self._on_execution_option_change())
         
         self.upload_progress = ttk.Progressbar(frm, maximum=100)
         self.process_button = ttk.Button(frm, text='PROCESS', command=self.start_processing_thread, state=tk.DISABLED); self.process_button.pack(fill=tk.X, ipady=8, pady=(5, 0)); self.status_bar = ttk.Label(frm, text="Welcome! Authenticate to load existing videos.", relief=tk.SUNKEN, anchor='w'); self.status_bar.pack(fill=tk.X, side=tk.BOTTOM)
@@ -1315,9 +1487,69 @@ class MainApp:
                 getattr(self, attr).config(state=meta_state)
         if hasattr(self, 'notify_subscribers_cb'):
             self.notify_subscribers_cb.config(state=(tk.NORMAL if update_meta else tk.DISABLED) if self.app_mode == "upload" else tk.DISABLED)
+        if hasattr(self, 'parallel_uploads_cb'):
+            self.parallel_uploads_cb.config(state="readonly" if self.app_mode == "upload" else tk.DISABLED)
+        if hasattr(self, 'pool_thumbnails_cb'):
+            pool_enabled = (
+                self.app_mode == "upload"
+                and getattr(self, 'upload_thumbnails_var', tk.BooleanVar(value=False)).get()
+                and not getattr(self, 'upload_running', False)
+            )
+            self.pool_thumbnails_cb.config(state=tk.NORMAL if pool_enabled else tk.DISABLED)
         for attr in ('category_cb', 'metadata_lang_cb', 'audio_lang_cb'):
             if hasattr(self, attr):
                 getattr(self, attr).config(state=combo_state)
+        self.update_quota_estimate()
+
+    def _on_execution_option_change(self):
+        if not hasattr(self, 'quota_label') or not hasattr(self, 'tree'):
+            return
+        if hasattr(self, 'pool_thumbnails_cb'):
+            pool_enabled = (
+                self.app_mode == "upload"
+                and getattr(self, 'upload_thumbnails_var', tk.BooleanVar(value=False)).get()
+                and not getattr(self, 'upload_running', False)
+            )
+            self.pool_thumbnails_cb.config(state=tk.NORMAL if pool_enabled else tk.DISABLED)
+        self.update_quota_estimate()
+
+    def _get_quota_target_items(self):
+        if not hasattr(self, 'tree'):
+            return [], "0 items"
+        selected_iids = list(self.tree.selection())
+        use_iids = selected_iids if selected_iids else list(self.tree.get_children(''))
+        if self.app_mode == "upload":
+            by_id = {ve.filepath: ve for ve in self.videos_to_process if isinstance(ve, VideoEntry)}
+        else:
+            by_id = {vd.video_id: vd for vd in self.videos_to_process if isinstance(vd, VideoData)}
+        items = [by_id[iid] for iid in use_iids if iid in by_id]
+        scope = f"{len(items)} selected" if selected_iids else f"all {len(items)} loaded"
+        return items, scope
+
+    def update_quota_estimate(self) -> dict:
+        if not hasattr(self, 'quota_label') or not hasattr(self, 'tree'):
+            return {}
+        items, scope = self._get_quota_target_items()
+        info = estimate_batch_quota(
+            self.app_mode,
+            items,
+            scope_label=scope,
+            dry_run=getattr(self, 'dry_run_var', tk.BooleanVar(value=False)).get(),
+            update_metadata=getattr(self, 'update_metadata_var', tk.BooleanVar(value=True)).get(),
+            update_schedule=getattr(self, 'update_schedule_var', tk.BooleanVar(value=False)).get(),
+            remove_schedule=getattr(self, 'remove_schedule_var', tk.BooleanVar(value=False)).get(),
+            update_visibility=getattr(self, 'update_visibility_var', tk.BooleanVar(value=False)).get(),
+            upload_thumbnails=(
+                getattr(self, 'upload_thumbnails_var', tk.BooleanVar(value=False)).get()
+                if self.app_mode == "upload"
+                else getattr(self, 'update_thumbnails_var', tk.BooleanVar(value=False)).get()
+            ),
+            skip_subtitles=getattr(self, 'skip_subs_var', tk.BooleanVar(value=True)).get(),
+            pool_thumbnails=getattr(self, 'pool_thumbnails_var', tk.BooleanVar(value=False)).get(),
+        )
+        color_map = {"danger": "#c62828", "warning": "#b26a00", "normal": ""}
+        self.quota_label.config(text=info["label_text"], foreground=color_map.get(info["severity"], ""))
+        return info
     
     def _sort_column(self, col, reverse):
         def get_sort_key(item_id):
@@ -1393,6 +1625,7 @@ class MainApp:
         elif self.app_mode == "upload":
             for ve in videos_to_display: self.tree.insert('', tk.END, values=(ve.filepath, ve.title, '', '', '', ve.description_source, '', ve.thumbnail_source, ve.upload_result, f'https://youtu.be/{ve.uploaded_video_id}' if ve.uploaded_video_id else '', ve.subtitle_source), iid=ve.filepath)
         self.update_status(f"Displaying {len(videos_to_display)} videos in {self.app_mode.upper()} mode.")
+        self.update_quota_estimate()
     
     def on_video_select_display_info(self, event):
         selected_items = self.tree.selection()
@@ -1413,6 +1646,7 @@ class MainApp:
             'description': self.desc_txt.get('1.0', 'end-1c'),
             'tags': self.tags_ent.get(),
         }
+        self.update_quota_estimate()
     
     def select_credentials_and_auth(self):
         path = filedialog.askopenfilename(title='Select client_secrets.json', filetypes=[('JSON files', '*.json')])
@@ -1534,6 +1768,7 @@ class MainApp:
             self.tree.see(matched_iids[0])
         if not silent:
             self.update_status(f"Selected {len(matched_iids)} videos matching Main JSON.")
+        self.update_quota_estimate()
 
     def gui_load_main_json(self):
         path = filedialog.askopenfilename(title='Select main.json', filetypes=[('JSON files', '*.json')])
@@ -1593,6 +1828,7 @@ class MainApp:
             self.update_status(f"Loaded {len(self.videos_to_process)} videos ({matched_count} matched & selected from Main JSON).")
         else:
             self.update_status(f"Loaded {len(self.videos_to_process)} videos.")
+        self.update_quota_estimate()
     
     def gui_load_files_for_upload(self):
         self.videos_to_process = []
@@ -1601,8 +1837,31 @@ class MainApp:
         logger.info("Scanning for video files to upload...")
         for pat in VIDEO_PATTERNS:
             for f in glob.glob(pat):
-                if f not in [v.filepath for v in self.videos_to_process]: self.videos_to_process.append(VideoEntry(f, self.main_json_data if hasattr(self, 'main_json_data') else None))
-        logger.info(f"Found {len(self.videos_to_process)} videos to upload."); self._populate_treeview(self.videos_to_process); self.process_button.config(state=tk.NORMAL if self.videos_to_process else tk.DISABLED)
+                if f not in [v.filepath for v in self.videos_to_process]:
+                    self.videos_to_process.append(VideoEntry(f, self.main_json_data if hasattr(self, 'main_json_data') else None))
+        detected_subs = sum(1 for ve in self.videos_to_process if getattr(ve, 'subtitle_path', None))
+        detected_thumbs = sum(
+            1 for ve in self.videos_to_process
+            if getattr(ve, 'thumbnail_path', None) or getattr(ve, 'thumbnail_choices', None)
+        )
+        # Keep subtitle uploads skipped by default (captions.insert costs 400 units/video).
+        self.skip_subs_var.set(True)
+        self.upload_thumbnails_var.set(detected_thumbs > 0)
+        logger.info(
+            "Found %d videos to upload (detected %d subtitle(s) [skipped by default], %d thumbnail(s); skip_subtitles=%s, upload_thumbnails=%s).",
+            len(self.videos_to_process), detected_subs, detected_thumbs,
+            self.skip_subs_var.get(), self.upload_thumbnails_var.get(),
+        )
+        self._populate_treeview(self.videos_to_process)
+        notes = []
+        if detected_subs:
+            notes.append(f"{detected_subs} subtitle(s) [skipped by default]")
+        if detected_thumbs:
+            notes.append(f"{detected_thumbs} thumbnail(s) [auto-enabled]")
+        if notes:
+            self.update_status(f"Displaying {len(self.videos_to_process)} videos in UPLOAD mode • Detected: {', '.join(notes)}.")
+        self.process_button.config(state=tk.NORMAL if self.videos_to_process else tk.DISABLED)
+        self.update_quota_estimate()
     
     def fetch_all_videos_from_api(self, max_videos_to_fetch=0, playlist_id=None, load_mode="Playlist Only", apply_metadata=True):
         all_video_data_map, video_ids = {}, []
@@ -1970,12 +2229,15 @@ class MainApp:
             self._upload_plan = (settings, slots)
         return {entry: entry.scheduled_at or slot for entry, slot in slots.items()}
 
-    def preview_upload_schedule(self, slots, dry_run):
+    def preview_upload_schedule(self, slots, dry_run, quota_info=None):
         dialog = tk.Toplevel(self.root)
         dialog.title("Batch upload schedule")
         dialog.transient(self.root)
         frame = ttk.Frame(dialog, padding=8)
         frame.pack(fill=tk.BOTH, expand=True)
+        if quota_info and quota_info.get("label_text"):
+            q_color = {"danger": "#c62828", "warning": "#b26a00"}.get(quota_info.get("severity"), "")
+            ttk.Label(frame, text=quota_info["label_text"], foreground=q_color, wraplength=760, justify=tk.LEFT).pack(anchor="w", pady=(0, 6))
         listing = ttk.Treeview(frame, columns=("slot", "file"), show="headings",
                                height=min(16, len(slots)))
         listing.heading("slot", text="Publish time (local)")
@@ -2025,6 +2287,22 @@ class MainApp:
             if description_override == displayed.get('description'): description_override = ''
             if tags_override == displayed.get('tags'): tags_override = ''
             processing_data = {"videos": selected_videos, "start_time_str": self.start_ent.get(), "interval_hours": int(self.interval_hour_var.get()), "interval_mins": int(self.interval_minute_var.get()), "playlist_id": self.playlist_id_var.get().strip(), "is_dry_run": self.dry_run_var.get(), "update_metadata": getattr(self, 'update_metadata_var', tk.BooleanVar(value=True)).get(), "upload_thumbnails": self.update_thumbnails_var.get(), "update_schedule": self.update_schedule_var.get(), "remove_schedule": getattr(self, 'remove_schedule_var', tk.BooleanVar(value=False)).get(), "update_visibility": self.update_visibility_var.get(), "visibility_to_set": self.visibility_choice_var.get(), "notify_subscribers": self.notify_subscribers_var.get(), "category_id": self.dynamic_category_map.get(self.category_var.get()) if self.category_var.get() != "Don't Change" else None, "description_override": description_override, "tags_override": tags_override, "metadata_lang_name": self.metadata_lang_var.get(), "audio_lang_name": self.audio_lang_var.get(), "recording_date": self.recording_date_var.get().strip(), "allow_embedding": self.allow_embedding_var.get(), "public_stats_viewable": self.public_stats_var.get(), "made_for_kids": self.made_for_kids_var.get()}
+            quota_info = estimate_batch_quota(
+                "update",
+                selected_videos,
+                scope_label=f"{len(selected_videos)} selected",
+                dry_run=processing_data["is_dry_run"],
+                update_metadata=processing_data["update_metadata"],
+                update_schedule=processing_data["update_schedule"],
+                remove_schedule=processing_data["remove_schedule"],
+                update_visibility=processing_data["update_visibility"],
+                upload_thumbnails=processing_data["upload_thumbnails"],
+            )
+            if not processing_data["is_dry_run"] and (quota_info["exceeds_shared"] or quota_info["exceeds_uploads"]):
+                if not messagebox.askyesno("Quota Warning", quota_info["warning_text"]):
+                    self.process_button.config(state=tk.NORMAL)
+                    self.update_status("Update cancelled due to quota estimate.")
+                    return
             self.update_status("Updating... Check console."); threading.Thread(target=self.run_update_processing, args=(processing_data,), daemon=True).start()
         elif self.app_mode == "upload":
             selected_videos = []
@@ -2036,11 +2314,24 @@ class MainApp:
             elif order == 'File Name (Desc)':
                 selected_videos.sort(key=lambda x: Path(x.filepath).name.lower(), reverse=True)
             dry_run = self.dry_run_var.get()
+            upload_thumbnails = self.upload_thumbnails_var.get()
+            skip_subtitles = self.skip_subs_var.get()
+            pool_thumbnails = getattr(self, 'pool_thumbnails_var', tk.BooleanVar(value=False)).get()
+            quota_info = estimate_batch_quota(
+                "upload",
+                selected_videos,
+                scope_label=f"{len(selected_videos)} selected",
+                dry_run=dry_run,
+                update_schedule=self.update_schedule_var.get(),
+                upload_thumbnails=upload_thumbnails,
+                skip_subtitles=skip_subtitles,
+                pool_thumbnails=pool_thumbnails,
+            )
             slots = {}
             if self.update_schedule_var.get():
                 try:
                     slots = self.plan_upload_schedule(selected_videos, order)
-                    if not self.preview_upload_schedule(slots, dry_run):
+                    if not self.preview_upload_schedule(slots, dry_run, quota_info=quota_info):
                         self.process_button.config(state=tk.NORMAL)
                         return
                     if any(slot <= datetime.now(timezone.utc) and not entry.scheduled_at
@@ -2053,7 +2344,6 @@ class MainApp:
                 selected_videos = list(slots)
             elif order == "Random":
                 random.shuffle(selected_videos)
-            upload_thumbnails = self.upload_thumbnails_var.get()
             if upload_thumbnails:
                 for entry in selected_videos:
                     if len(entry.thumbnail_choices) > 1 and not entry.thumbnail_path:
@@ -2065,25 +2355,103 @@ class MainApp:
                         entry.thumbnail_path = str(match)
                         entry.thumbnail_source = match.name
                         self.tree.set(entry.filepath, "thumb_file", match.name)
+            if not dry_run and (quota_info["exceeds_shared"] or quota_info["exceeds_uploads"]):
+                if not messagebox.askyesno("Quota Warning", quota_info["warning_text"]):
+                    self.process_button.config(state=tk.NORMAL)
+                    self.update_status("Upload cancelled due to quota estimate.")
+                    return
             for entry in selected_videos:
                 slot = slots.get(entry)
                 entry.publishAt = slot.isoformat().replace("+00:00", "Z") if slot else None
+            try:
+                max_workers = max(1, min(MAX_PARALLEL_UPLOADS, int(self.parallel_uploads_var.get())))
+            except (ValueError, AttributeError):
+                max_workers = 1
             job_options = UploadJobOptions(
                 video_entries=tuple(selected_videos),
-                skip_subtitles=self.skip_subs_var.get(),
+                skip_subtitles=skip_subtitles,
                 dry_run=dry_run,
                 upload_thumbnails=upload_thumbnails,
                 notify_subscribers=self.notify_subscribers_var.get(),
+                max_workers=max_workers,
+                pool_thumbnails=pool_thumbnails,
             )
             self.upload_running = True
             self.upload_progress.configure(value=0)
             self.upload_progress.pack(fill=tk.X, before=self.process_button)
             self.update_status(f"Preparing file 1 of {len(selected_videos)} • {Path(selected_videos[0].filepath).name}")
-            for control in (self.load_for_upload_button, self.load_existing_button, self.select_cred_button):
+            for control in (self.load_for_upload_button, self.load_existing_button, self.select_cred_button, self.parallel_uploads_cb, self.pool_thumbnails_cb):
                 control.config(state=tk.DISABLED)
             threading.Thread(target=self.run_upload_processing, args=(job_options,), daemon=True).start()
 
-    def _finish_update_ui(self):
+    def show_batch_summary(self, summary: dict, *, block: bool = True):
+        mode_label = "Upload" if summary.get("mode") == "upload" else "Update"
+        dry_tag = "Dry Run " if summary.get("dry_run") else ""
+        dialog = tk.Toplevel(self.root)
+        dialog.title(f"{mode_label} {dry_tag}Summary")
+        dialog.transient(self.root)
+
+        outer = ttk.Frame(dialog, padding=10)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        header = ttk.Label(
+            outer,
+            text=f"{mode_label} {dry_tag}Summary • Duration: {format_duration_compact(summary.get('elapsed_seconds', 0.0))}",
+            font=("", 10, "bold"),
+        )
+        header.pack(anchor="w", pady=(0, 4))
+
+        metrics_lines = format_batch_summary_header_lines(summary)
+        ttk.Label(outer, text="\n".join(metrics_lines), justify=tk.LEFT).pack(anchor="w", pady=(0, 8))
+
+        if summary.get("quota_exceeded"):
+            ttk.Label(outer, text="Stopped early: YouTube API quota exceeded.", foreground="red").pack(anchor="w", pady=(0, 6))
+        elif summary.get("note"):
+            ttk.Label(outer, text=summary["note"]).pack(anchor="w", pady=(0, 6))
+
+        items = summary.get("items", [])
+        table_frame = ttk.Frame(outer)
+        table_frame.pack(fill=tk.BOTH, expand=True)
+        listing = ttk.Treeview(
+            table_frame,
+            columns=("title", "target", "result"),
+            show="headings",
+            height=min(18, max(4, len(items))),
+        )
+        listing.heading("title", text="Title / File")
+        listing.heading("target", text="Video / Link")
+        listing.heading("result", text="Result")
+        listing.column("title", width=260)
+        listing.column("target", width=230)
+        listing.column("result", width=330)
+        y_scroll = ttk.Scrollbar(table_frame, orient="vertical", command=listing.yview)
+        listing.configure(yscrollcommand=y_scroll.set)
+        y_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        listing.pack(fill=tk.BOTH, expand=True)
+        for item in items:
+            listing.insert("", tk.END, values=(item.get("title", ""), item.get("target", ""), item.get("result", "")))
+
+        btn_frame = ttk.Frame(outer)
+        btn_frame.pack(fill=tk.X, pady=(8, 0))
+        copy_btn = ttk.Button(btn_frame, text="Copy Summary")
+
+        def copy_summary():
+            text = format_batch_summary_text(summary)
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            copy_btn.config(text="Copied!")
+            dialog.after(2000, lambda: copy_btn.winfo_exists() and copy_btn.config(text="Copy Summary"))
+
+        copy_btn.config(command=copy_summary)
+        copy_btn.pack(side=tk.LEFT)
+        ttk.Button(btn_frame, text="Close", command=dialog.destroy).pack(side=tk.RIGHT)
+
+        if block:
+            dialog.grab_set()
+            self.root.wait_window(dialog)
+        return dialog
+
+    def _finish_update_ui(self, summary=None):
         selected = self.tree.selection()
         self.apply_filters()
         if selected:
@@ -2091,17 +2459,27 @@ class MainApp:
             if valid_iids:
                 self.tree.selection_set(valid_iids)
         self.process_button.config(state=tk.NORMAL)
-        self.update_status("Update process complete.")
+        status_msg = summary.get("status_line", "Update process complete.") if summary else "Update process complete."
+        self.update_status(status_msg)
+        if summary:
+            self.show_batch_summary(summary)
 
     def run_update_processing(self, processing_data):
+        summary = None
         try:
-            if self.service: update_videos_on_youtube(self.service, processing_data)
-            else: self.update_status("Error: Not authenticated.")
-        except Exception as e: logger.error(f"Overall update process failed: {e}"); self.update_status("Update process failed.")
-        finally: self.root.after(100, self._finish_update_ui)
+            if self.service:
+                summary = update_videos_on_youtube(self.service, processing_data)
+            else:
+                self.update_status("Error: Not authenticated.")
+        except Exception as e:
+            logger.error(f"Overall update process failed: {e}")
+            self.update_status("Update process failed.")
+        finally:
+            self.root.after(100, self._finish_update_ui, summary)
 
     def run_upload_processing(self, job_options):
         completion_status = "Upload preview complete." if job_options.dry_run else "Upload process complete."
+        summary_out = {}
         try:
             if self.service is None and not job_options.dry_run:
                 completion_status = "Error: Not authenticated."
@@ -2112,8 +2490,13 @@ class MainApp:
                 upload_thumbnails=job_options.upload_thumbnails,
                 notify_subscribers=job_options.notify_subscribers,
                 report=self.report_upload,
+                summary_out=summary_out,
+                max_workers=job_options.max_workers,
+                pool_thumbnails=job_options.pool_thumbnails,
             )
-            if not job_options.dry_run:
+            if job_options.dry_run:
+                completion_status = summary_out.get("status_line", completion_status)
+            else:
                 completion_status = summary
         except Exception as e:
             logger.error(f"Overall upload process failed: {e}")
@@ -2125,8 +2508,12 @@ class MainApp:
                 self.select_cred_button.config(state=tk.NORMAL)
                 self.load_for_upload_button.config(state=tk.NORMAL)
                 self.load_existing_button.config(state=tk.NORMAL if self.service else tk.DISABLED)
+                self._update_ui_states()
                 self.upload_progress.pack_forget()
                 self.update_status(completion_status)
+                self.update_quota_estimate()
+                if summary_out:
+                    self.show_batch_summary(summary_out)
             self.root.after(0, finish)
 
     def report_upload(self, entry, message, percent):
@@ -2145,7 +2532,80 @@ class MainApp:
             with open(LOG_FILE, 'w', encoding='utf-8') as f: f.write("\n".join(log_records))
         self.root.destroy()
 
+def format_duration_compact(seconds: float) -> str:
+    seconds = max(0.0, float(seconds))
+    if seconds < 60:
+        return f"{seconds:.1f}s"
+    total_secs = int(round(seconds))
+    if total_secs < 3600:
+        return f"{total_secs // 60}m {total_secs % 60}s"
+    return f"{total_secs // 3600}h {(total_secs % 3600) // 60}m {total_secs % 60}s"
+
+
+def format_batch_summary_header_lines(summary: dict) -> list[str]:
+    mode = summary.get("mode", "upload")
+    if mode == "upload":
+        primary = (
+            f"Total: {summary.get('total', 0)}  |  "
+            f"{'Planned (Dry Run)' if summary.get('dry_run') else 'Uploaded'}: "
+            f"{summary.get('planned', 0) if summary.get('dry_run') else summary.get('succeeded', 0)}  |  "
+            f"Scheduled: {summary.get('scheduled', 0)}  |  "
+            f"Skipped: {summary.get('skipped', 0)}  |  "
+            f"Failed: {summary.get('failed', 0)}"
+        )
+        attachments = (
+            f"Thumbnails — uploaded: {summary.get('thumbnails_uploaded', 0)}, "
+            f"failed: {summary.get('thumbnails_failed', 0)}, "
+            f"skipped: {summary.get('thumbnails_skipped', 0)}\n"
+            f"Subtitles — uploaded: {summary.get('subtitles_uploaded', 0)}, "
+            f"failed: {summary.get('subtitles_failed', 0)}, "
+            f"skipped: {summary.get('subtitles_skipped', 0)}"
+        )
+        lines = [primary, attachments]
+        if summary.get("schedule_failures") or summary.get("attachment_failures"):
+            lines.append(
+                f"Schedule failures: {summary.get('schedule_failures', 0)}  |  "
+                f"Attachment failures: {summary.get('attachment_failures', 0)}"
+            )
+        return lines
+
+    primary = (
+        f"Total: {summary.get('total', 0)}  |  "
+        f"Succeeded: {summary.get('succeeded', 0)}  |  "
+        f"Videos Updated: {summary.get('videos_updated', 0)}  |  "
+        f"Skipped: {summary.get('skipped', 0)}  |  "
+        f"Failed: {summary.get('failed', 0)}"
+    )
+    thumbs = (
+        f"Thumbnails — uploaded: {summary.get('thumbnails_uploaded', 0)}, "
+        f"failed: {summary.get('thumbnails_failed', 0)}, "
+        f"skipped: {summary.get('thumbnails_skipped', 0)}"
+    )
+    return [primary, thumbs]
+
+
+def format_batch_summary_text(summary: dict) -> str:
+    mode_label = "Upload" if summary.get("mode") == "upload" else "Update"
+    dry_tag = "Dry Run " if summary.get("dry_run") else ""
+    lines = [
+        f"=== {mode_label} {dry_tag}Summary ({format_duration_compact(summary.get('elapsed_seconds', 0.0))}) ===",
+        *format_batch_summary_header_lines(summary),
+    ]
+    if summary.get("quota_exceeded"):
+        lines.append("WARNING: Stopped early due to YouTube API quota exceeded.")
+    if summary.get("note"):
+        lines.append(f"Note: {summary['note']}")
+    items = summary.get("items", [])
+    if items:
+        lines.append("")
+        lines.append("Items:")
+        for idx, item in enumerate(items, 1):
+            lines.append(f"{idx}. {item.get('title', '')} | {item.get('target', '')} | {item.get('result', '')}")
+    return "\n".join(lines)
+
+
 def update_videos_on_youtube(service, processing_data):
+    start_mono = _time.monotonic()
     videos = processing_data["videos"]; is_dry_run = processing_data["is_dry_run"]
     update_metadata = processing_data.get("update_metadata", True)
     upload_thumbnails = processing_data.get("upload_thumbnails", False)
@@ -2155,9 +2615,39 @@ def update_videos_on_youtube(service, processing_data):
         or processing_data.get("remove_schedule")
         or processing_data.get("update_visibility")
     )
+
+    def build_summary(success_count, videos_updated, thumbnails_uploaded, thumbnails_failed, thumbnails_skipped,
+                      skipped_videos, failed_videos, items, quota_exceeded=False, note=""):
+        elapsed = _time.monotonic() - start_mono
+        prefix = "Dry run update" if is_dry_run else "Updated"
+        status_line = (
+            f"{prefix}: {videos_updated} video(s), {thumbnails_uploaded} thumbnail(s)"
+            f" • Failed: {len(failed_videos)} • Skipped: {len(skipped_videos)}"
+            f" • {format_duration_compact(elapsed)}"
+        )
+        if note:
+            status_line = f"{note} ({format_duration_compact(elapsed)})"
+        return {
+            "mode": "update",
+            "dry_run": is_dry_run,
+            "elapsed_seconds": elapsed,
+            "total": len(videos),
+            "succeeded": success_count,
+            "videos_updated": videos_updated,
+            "thumbnails_uploaded": thumbnails_uploaded,
+            "thumbnails_failed": thumbnails_failed,
+            "thumbnails_skipped": thumbnails_skipped,
+            "skipped": len(skipped_videos),
+            "failed": len(failed_videos),
+            "quota_exceeded": quota_exceeded,
+            "note": note,
+            "status_line": status_line,
+            "items": items,
+        }
+
     if not needs_video_update and not upload_thumbnails:
         logger.warning("No update actions enabled (Metadata, Schedule, Visibility, and Thumbnails are all unchecked).")
-        return
+        return build_summary(0, 0, 0, 0, 0, [], [], [], note="No update actions enabled.")
     start_dt, delta = None, None
     if processing_data.get("update_schedule"):
         try:
@@ -2165,27 +2655,46 @@ def update_videos_on_youtube(service, processing_data):
             delta = timedelta(hours=processing_data["interval_hours"], minutes=processing_data["interval_mins"])
         except ValueError:
             logger.error("Invalid date format.")
-            return
+            return build_summary(0, 0, 0, 0, 0, [], [], [], note="Invalid date format.")
     
-    success_count = 0; failed_videos = []; skipped_videos = []
+    success_count = 0; videos_updated = 0
+    thumbnails_uploaded = 0; thumbnails_failed = 0; thumbnails_skipped = 0
+    failed_videos = []; skipped_videos = []; items = []
+    quota_exceeded = False
     
     for i, vd in enumerate(videos):
+        target_link = f"https://youtu.be/{vd.video_id}"
         if not needs_video_update:
             thumb_path = getattr(vd, 'thumbnail_file_path', None)
             if not thumb_path:
                 logger.info(f"({i+1}/{len(videos)}) Skipping '{vd.current_title}': no matched thumbnail.")
                 skipped_videos.append(vd.original_title)
+                thumbnails_skipped += 1
+                items.append({"title": vd.current_title, "target": target_link, "result": "Skipped (no matched thumbnail)"})
                 continue
             try:
                 if upload_video_thumbnail(service, vd.video_id, thumb_path, is_dry_run=is_dry_run):
                     success_count += 1
+                    thumbnails_uploaded += 1
+                    items.append({
+                        "title": vd.current_title,
+                        "target": target_link,
+                        "result": "DRY RUN: Thumbnail ready" if is_dry_run else "Thumbnail uploaded",
+                    })
                 else:
+                    thumbnails_failed += 1
                     failed_videos.append(vd.original_title)
+                    items.append({"title": vd.current_title, "target": target_link, "result": "Thumbnail failed (missing/empty/>2MB)"})
             except HttpError as e:
                 logger.error(f"FAILED thumbnail upload for '{vd.current_title}': {e.reason}")
+                thumbnails_failed += 1
                 failed_videos.append(vd.original_title)
+                items.append({"title": vd.current_title, "target": target_link, "result": f"Thumbnail failed: {e.reason}"})
                 if 'quota' in str(e).lower() or 'quota' in getattr(e, 'reason', '').lower():
                     logger.error("Quota exceeded. Stopping update process.")
+                    quota_exceeded = True
+                    for rem in videos[i + 1:]:
+                        items.append({"title": rem.current_title, "target": f"https://youtu.be/{rem.video_id}", "result": "Not attempted (quota exceeded)"})
                     break
             continue
 
@@ -2194,6 +2703,7 @@ def update_videos_on_youtube(service, processing_data):
             if Path(vd.description_file_path).stat().st_size == 0:
                 logger.warning(f"SKIPPING '{vd.original_title}': Matched file is blank (0 KB).")
                 skipped_videos.append(vd.original_title)
+                items.append({"title": vd.current_title, "target": target_link, "result": "Skipped (blank metadata)"})
                 continue
 
         parts, body = [], {'id': vd.video_id}
@@ -2204,6 +2714,7 @@ def update_videos_on_youtube(service, processing_data):
             except (ValueError, OSError) as error:
                 logger.error("Skipping metadata update for '%s': %s", vd.original_title, error)
                 failed_videos.append(vd.original_title)
+                items.append({"title": vd.current_title, "target": target_link, "result": f"Metadata error: {error}"})
                 continue
             body['snippet'] = snippet; parts.append('snippet')
             display_title = snippet['title']
@@ -2245,9 +2756,21 @@ def update_videos_on_youtube(service, processing_data):
         
         if is_dry_run:
             logger.info(f"DRY RUN ({i+1}/{len(videos)}): '{vd.original_title}' -> parts={','.join(parts)}, privacyStatus={status.get('privacyStatus')}, publishAt={status.get('publishAt')}")
-            if upload_thumbnails and getattr(vd, 'thumbnail_file_path', None):
-                upload_video_thumbnail(service, vd.video_id, vd.thumbnail_file_path, is_dry_run=True)
+            item_parts = [f"DRY RUN: parts={','.join(parts)}, privacy={status.get('privacyStatus')}"]
+            if upload_thumbnails:
+                if getattr(vd, 'thumbnail_file_path', None):
+                    if upload_video_thumbnail(service, vd.video_id, vd.thumbnail_file_path, is_dry_run=True):
+                        thumbnails_uploaded += 1
+                        item_parts.append("Thumbnail ready")
+                    else:
+                        thumbnails_failed += 1
+                        item_parts.append("Thumbnail invalid")
+                else:
+                    thumbnails_skipped += 1
+                    item_parts.append("Thumbnail skipped")
+            videos_updated += 1
             success_count += 1
+            items.append({"title": display_title, "target": target_link, "result": ", ".join(item_parts)})
             continue
         try:
             service.videos().update(part=",".join(parts), body=body).execute()
@@ -2262,40 +2785,339 @@ def update_videos_on_youtube(service, processing_data):
                 vd.current_description = body['snippet'].get('description', '')
                 vd.current_tags = body['snippet'].get('tags', [])
                 vd.current_category_id = body['snippet']['categoryId']
+            videos_updated += 1
             logger.info(f"({i+1}/{len(videos)}) Updated '{display_title}' (parts={','.join(parts)}, privacy={status.get('privacyStatus')}).")
-            if upload_thumbnails and getattr(vd, 'thumbnail_file_path', None):
-                upload_video_thumbnail(service, vd.video_id, vd.thumbnail_file_path, is_dry_run=False)
-            success_count += 1
+            item_parts = [f"Updated ({','.join(parts)})"]
+            item_ok = True
+            if upload_thumbnails:
+                thumb_path = getattr(vd, 'thumbnail_file_path', None)
+                if thumb_path:
+                    try:
+                        if upload_video_thumbnail(service, vd.video_id, thumb_path, is_dry_run=False):
+                            thumbnails_uploaded += 1
+                            item_parts.append("Thumbnail uploaded")
+                        else:
+                            item_ok = False
+                            thumbnails_failed += 1
+                            failed_videos.append(vd.original_title)
+                            item_parts.append("Thumbnail failed (missing/empty/>2MB)")
+                    except HttpError as te:
+                        item_ok = False
+                        thumbnails_failed += 1
+                        failed_videos.append(vd.original_title)
+                        item_parts.append(f"Thumbnail failed: {te.reason}")
+                        logger.error(f"FAILED thumbnail upload for '{display_title}': {te.reason}")
+                        items.append({"title": display_title, "target": target_link, "result": ", ".join(item_parts)})
+                        if 'quota' in str(te).lower() or 'quota' in getattr(te, 'reason', '').lower():
+                            logger.error("Quota exceeded. Stopping update process.")
+                            quota_exceeded = True
+                            for rem in videos[i + 1:]:
+                                items.append({"title": rem.current_title, "target": f"https://youtu.be/{rem.video_id}", "result": "Not attempted (quota exceeded)"})
+                            break
+                        continue
+                else:
+                    thumbnails_skipped += 1
+                    item_parts.append("Thumbnail skipped")
+            if item_ok:
+                success_count += 1
+            items.append({"title": display_title, "target": target_link, "result": ", ".join(item_parts)})
         except HttpError as e:
             logger.error(f"FAILED update: {e.reason}")
             failed_videos.append(vd.original_title)
+            items.append({"title": display_title, "target": target_link, "result": f"Failed: {e.reason}"})
             if 'quota' in str(e).lower() or 'quota' in getattr(e, 'reason', '').lower():
                 logger.error("Quota exceeded. Stopping update process.")
+                quota_exceeded = True
+                for rem in videos[i + 1:]:
+                    items.append({"title": rem.current_title, "target": f"https://youtu.be/{rem.video_id}", "result": "Not attempted (quota exceeded)"})
                 break
-    
+
+    summary = build_summary(
+        success_count, videos_updated,
+        thumbnails_uploaded, thumbnails_failed, thumbnails_skipped,
+        skipped_videos, failed_videos, items, quota_exceeded=quota_exceeded,
+    )
     logger.info("\n--- Update Process Summary ---")
-    logger.info(f"Total processed: {len(videos)}")
-    logger.info(f"Successfully updated: {success_count}")
+    logger.info(f"Total processed: {len(videos)} (Duration: {format_duration_compact(summary['elapsed_seconds'])})")
+    logger.info(f"Successfully completed: {success_count} (Videos updated: {videos_updated}, Thumbnails uploaded: {thumbnails_uploaded})")
+    if thumbnails_failed: logger.error(f"Thumbnails failed: {thumbnails_failed}")
     if skipped_videos: logger.info(f"Skipped: {len(skipped_videos)}")
     if failed_videos:
         logger.error(f"Failed updates: {len(failed_videos)}")
         for fv in failed_videos: logger.error(f"  - {fv}")
     logger.info("------------------------------")
+    return summary
 
-def transfer_video(service, entry, body, notify_subscribers, show):
-    total = Path(entry.filepath).stat().st_size
-    show("Uploading video • 0%")
-    media = MediaFileUpload(entry.filepath, chunksize=4 * 1024 * 1024, resumable=True)
+class _FastUploadHTTPAdapter(requests.adapters.HTTPAdapter):
+    """HTTPAdapter with a large socket write blocksize for high-throughput media streaming."""
+
+    def init_poolmanager(self, connections, maxsize, block=False, **pool_kwargs):
+        pool_kwargs["blocksize"] = UPLOAD_SOCKET_BLOCKSIZE
+        return super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+
+
+def _create_upload_session() -> requests.Session:
+    session = requests.Session()
+    adapter = _FastUploadHTTPAdapter(pool_connections=4, pool_maxsize=4)
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+class _RequestsHttpResp(dict):
+    """Minimal httplib2-compatible response wrapper for googleapiclient HttpError."""
+
+    def __init__(self, resp):
+        super().__init__({k.lower(): v for k, v in resp.headers.items()})
+        self.status = int(resp.status_code)
+        self.reason = resp.reason or ""
+
+
+def _raise_requests_http_error(resp):
+    raise HttpError(_RequestsHttpResp(resp), resp.content)
+
+
+def _get_valid_bearer_token(creds, auth_lock, *, force_refresh=False) -> str:
+    lock_ctx = auth_lock if auth_lock is not None else nullcontext()
+    with lock_ctx:
+        if force_refresh or not getattr(creds, "valid", False) or not getattr(creds, "token", None):
+            creds.refresh(Request())
+            if Path(TOKEN_FILE).exists() and hasattr(creds, "to_json"):
+                try:
+                    with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+                        f.write(creds.to_json())
+                except OSError:
+                    pass
+        return creds.token
+
+
+class _ProgressFileSlice:
+    """Sized file-slice reader that reports throttled byte progress and throughput."""
+
+    def __init__(self, fh, offset, length, total, start_mono, on_progress, min_interval=0.2):
+        self._fh = fh
+        self._offset = offset
+        self._length = length
+        self._remaining = length
+        self._total = total
+        self._start_mono = start_mono
+        self._on_progress = on_progress
+        self._min_interval = min_interval
+        self._last_report = 0.0
+        self._fh.seek(offset)
+
+    def __len__(self):
+        return self._length
+
+    def read(self, size=-1):
+        if self._remaining <= 0:
+            return b""
+        to_read = self._remaining if (size is None or size < 0) else min(size, self._remaining)
+        data = self._fh.read(to_read)
+        if not data:
+            self._remaining = 0
+            return b""
+        self._remaining -= len(data)
+        sent = self._offset + (self._length - self._remaining)
+        now = _time.monotonic()
+        if self._on_progress and (self._remaining == 0 or (now - self._last_report) >= self._min_interval):
+            self._last_report = now
+            speed = sent / max(now - self._start_mono, 1e-6)
+            self._on_progress(sent, self._total, speed)
+        return data
+
+
+def _parse_range_next_offset(range_header: str | None, fallback: int) -> int:
+    if not range_header:
+        return fallback
+    match = re.search(r'bytes=\d+-(\d+)', range_header)
+    return int(match.group(1)) + 1 if match else fallback
+
+
+def _query_resumable_offset(session, upload_url, total, token, timeout):
+    resp = session.put(
+        upload_url,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Length": "0",
+            "Content-Range": f"bytes */{total}",
+        },
+        timeout=timeout,
+    )
+    if resp.status_code in (200, 201):
+        return ("complete", resp.json()["id"])
+    if resp.status_code == 308:
+        return ("offset", _parse_range_next_offset(resp.headers.get("Range"), 0))
+    if resp.status_code == 401:
+        return ("unauthorized", 0)
+    _raise_requests_http_error(resp)
+
+
+def _stream_resumable_upload(
+    creds,
+    filepath,
+    body,
+    notify_subscribers,
+    on_progress,
+    *,
+    auth_lock=None,
+    chunk_bytes=UPLOAD_STREAM_CHUNK_BYTES,
+    session=None,
+    upload_endpoint=YOUTUBE_RESUMABLE_UPLOAD_URL,
+    max_retries=UPLOAD_MAX_RETRIES,
+    backoff_base=1.0,
+):
+    total = Path(filepath).stat().st_size
+    if total <= 0:
+        raise ValueError(f"Video file '{filepath}' is empty.")
+    mime_type = mimetypes.guess_type(str(filepath))[0] or "application/octet-stream"
+    own_session = session is None
+    active_session = session or _create_upload_session()
+    timeout = (API_TIMEOUT_SECONDS, max(API_TIMEOUT_SECONDS, 300))
+
     try:
-        req = service.videos().insert(part='snippet,status', body=body, media_body=media,
-                                      notifySubscribers=bool(notify_subscribers))
+        params = {
+            "uploadType": "resumable",
+            "part": "snippet,status",
+            "notifySubscribers": "true" if notify_subscribers else "false",
+        }
+        payload_bytes = json.dumps(body).encode("utf-8")
+        token = _get_valid_bearer_token(creds, auth_lock)
+        init_headers = {
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Length": str(total),
+            "X-Upload-Content-Type": mime_type,
+        }
+        resp = active_session.post(upload_endpoint, params=params, headers=init_headers, data=payload_bytes, timeout=timeout)
+        if resp.status_code == 401:
+            token = _get_valid_bearer_token(creds, auth_lock, force_refresh=True)
+            init_headers["Authorization"] = f"Bearer {token}"
+            resp = active_session.post(upload_endpoint, params=params, headers=init_headers, data=payload_bytes, timeout=timeout)
+        if not (200 <= resp.status_code < 300):
+            _raise_requests_http_error(resp)
+        upload_url = resp.headers.get("Location")
+        if not upload_url:
+            raise RuntimeError("YouTube resumable upload initiation did not return a Location header.")
+
+        start_mono = _time.monotonic()
+        offset = 0
+        retries = 0
+        with open(filepath, "rb") as fh:
+            while offset < total:
+                chunk_len = min(chunk_bytes, total - offset)
+                end = offset + chunk_len - 1
+                token = _get_valid_bearer_token(creds, auth_lock)
+                slice_reader = _ProgressFileSlice(fh, offset, chunk_len, total, start_mono, on_progress)
+                put_headers = {
+                    "Authorization": f"Bearer {token}",
+                    "Content-Length": str(chunk_len),
+                    "Content-Range": f"bytes {offset}-{end}/{total}",
+                    "Content-Type": mime_type,
+                }
+                try:
+                    resp = active_session.put(upload_url, headers=put_headers, data=slice_reader, timeout=timeout)
+                    if resp.status_code in (200, 201):
+                        return resp.json()["id"]
+                    if resp.status_code == 308:
+                        offset = _parse_range_next_offset(resp.headers.get("Range"), end + 1)
+                        retries = 0
+                        continue
+                    if resp.status_code == 401:
+                        if retries >= max_retries:
+                            _raise_requests_http_error(resp)
+                        retries += 1
+                        token = _get_valid_bearer_token(creds, auth_lock, force_refresh=True)
+                        state, val = _query_resumable_offset(active_session, upload_url, total, token, timeout)
+                        if state == "complete":
+                            return val
+                        if state == "offset":
+                            offset = val
+                        continue
+                    if resp.status_code in (429, 500, 502, 503, 504):
+                        if retries >= max_retries:
+                            _raise_requests_http_error(resp)
+                        retries += 1
+                        _time.sleep(backoff_base * (2 ** (retries - 1)))
+                        try:
+                            token = _get_valid_bearer_token(creds, auth_lock)
+                            state, val = _query_resumable_offset(active_session, upload_url, total, token, timeout)
+                            if state == "complete":
+                                return val
+                            if state == "unauthorized":
+                                token = _get_valid_bearer_token(creds, auth_lock, force_refresh=True)
+                                state, val = _query_resumable_offset(active_session, upload_url, total, token, timeout)
+                                if state == "complete":
+                                    return val
+                            if state == "offset":
+                                offset = val
+                        except requests.RequestException:
+                            pass
+                        continue
+                    _raise_requests_http_error(resp)
+                except requests.RequestException:
+                    if retries >= max_retries:
+                        raise
+                    retries += 1
+                    _time.sleep(backoff_base * (2 ** (retries - 1)))
+                    try:
+                        token = _get_valid_bearer_token(creds, auth_lock)
+                        state, val = _query_resumable_offset(active_session, upload_url, total, token, timeout)
+                        if state == "complete":
+                            return val
+                        if state == "offset":
+                            offset = val
+                    except requests.RequestException:
+                        pass
+        raise RuntimeError(f"Resumable upload ended before server returned video ID for '{filepath}'.")
+    finally:
+        if own_session:
+            active_session.close()
+
+
+def transfer_video(service, entry, body, notify_subscribers, show, *, auth_lock=None, service_lock=None, on_bytes=None):
+    total = Path(entry.filepath).stat().st_size
+    entry.upload_result = "Uploading video • 0%"
+    show("Uploading video • 0%", 0)
+    creds = getattr(getattr(service, '_http', None), 'credentials', None)
+    if creds is not None and hasattr(creds, 'token') and callable(getattr(creds, 'refresh', None)):
+        def handle_progress(sent, tot, speed_bps):
+            percent = 100.0 * sent / max(tot, 1)
+            mbps = speed_bps / (1024 * 1024)
+            entry.upload_result = f"Uploading {percent:.0f}% • {mbps:.1f} MB/s"
+            if on_bytes:
+                on_bytes(sent, tot, mbps)
+            else:
+                show(f"Uploading • {percent:.0f}% • {sent:,} / {total:,} bytes ({mbps:.1f} MB/s)", percent)
+        return _stream_resumable_upload(
+            creds,
+            entry.filepath,
+            body,
+            notify_subscribers,
+            handle_progress,
+            auth_lock=auth_lock,
+        )
+
+    lock_ctx = service_lock if service_lock is not None else nullcontext()
+    media = MediaFileUpload(entry.filepath, chunksize=UPLOAD_STREAM_CHUNK_BYTES, resumable=True)
+    start_mono = _time.monotonic()
+    try:
+        with lock_ctx:
+            req = service.videos().insert(part='snippet,status', body=body, media_body=media,
+                                          notifySubscribers=bool(notify_subscribers))
         resp = None
         while resp is None:
-            progress, resp = req.next_chunk()
+            with lock_ctx:
+                progress, resp = req.next_chunk()
             if progress is not None:
                 sent = progress.resumable_progress
                 percent = 100 * sent / max(total, 1)
-                show(f"Uploading • {percent:.0f}% • {sent:,} / {total:,} bytes", percent)
+                mbps = (sent / max(_time.monotonic() - start_mono, 1e-6)) / (1024 * 1024)
+                entry.upload_result = f"Uploading {percent:.0f}% • {mbps:.1f} MB/s"
+                if on_bytes:
+                    on_bytes(sent, total, mbps)
+                else:
+                    show(f"Uploading • {percent:.0f}% • {sent:,} / {total:,} bytes", percent)
         return resp["id"]
     finally:
         media.stream().close()
@@ -2320,24 +3142,38 @@ def _finalize_pending_thumbnail(entry, outcomes, thumb_idx, label, message, repo
         report(entry, f"{message} • {label}", 100)
 
 
-def _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report) -> int:
+def _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report, *, service_lock=None) -> tuple[int, bool]:
     if report:
         report(entry, f"Uploading thumbnail • {label}", 100)
+    hit_quota = False
     try:
-        if not upload_video_thumbnail(service, entry.uploaded_video_id, entry.thumbnail_path):
+        lock_ctx = service_lock if service_lock is not None else nullcontext()
+        with lock_ctx:
+            ok = upload_video_thumbnail(service, entry.uploaded_video_id, entry.thumbnail_path)
+        if not ok:
             raise ValueError("Image is missing, empty, or exceeds the size limit")
         entry.uploaded_attachments.add("Thumbnail")
         outcomes[thumb_idx] = "Thumbnail uploaded"
         failures = 0
     except Exception as error:
         failures = 1
+        hit_quota = _is_quota_error(error)
         logger.error(f"Thumbnail failed for https://youtu.be/{entry.uploaded_video_id}: {error}")
         outcomes[thumb_idx] = "Thumbnail failed"
     _finalize_pending_thumbnail(entry, outcomes, thumb_idx, label, ", ".join(outcomes), report)
+    return failures, hit_quota
+
+
+def _abort_remaining_thumbnails(jobs, report) -> int:
+    failures = 0
+    for entry, outcomes, thumb_idx, label in jobs:
+        outcomes[thumb_idx] = "Thumbnail failed"
+        failures += 1
+        _finalize_pending_thumbnail(entry, outcomes, thumb_idx, label, ", ".join(outcomes), report)
     return failures
 
 
-def poll_and_upload_thumbnails(service, pending_thumbnails, report=None, *, poll_interval=10.0, timeout_seconds=300.0) -> int:
+def poll_and_upload_thumbnails(service, pending_thumbnails, report=None, *, poll_interval=10.0, timeout_seconds=300.0, service_lock=None, stop_event=None) -> int:
     """Wait until YouTube finishes processing uploaded videos before setting custom thumbnails."""
     if not pending_thumbnails:
         return 0
@@ -2345,33 +3181,59 @@ def poll_and_upload_thumbnails(service, pending_thumbnails, report=None, *, poll
     remaining = list(pending_thumbnails)
     start_mono = _time.monotonic()
     deadline = start_mono + timeout_seconds
+    lock_ctx = service_lock if service_lock is not None else nullcontext()
 
     while remaining:
+        if stop_event is not None and stop_event.is_set():
+            failures += _abort_remaining_thumbnails(remaining, report)
+            return failures
+
         item_map = {}
         list_supported = False
         try:
-            videos_resource = service.videos()
-            list_method = getattr(videos_resource, "list", None)
-            if callable(list_method):
-                for idx in range(0, len(remaining), 50):
-                    batch_ids = [entry.uploaded_video_id for entry, _, _, _ in remaining[idx:idx + 50]]
-                    resp = list_method(part="processingDetails", id=",".join(batch_ids)).execute()
-                    if isinstance(resp, dict) and "items" in resp:
-                        list_supported = True
-                        for item in resp.get("items", []):
-                            if isinstance(item, dict) and "id" in item:
-                                item_map[item["id"]] = item
+            with lock_ctx:
+                videos_resource = service.videos()
+                list_method = getattr(videos_resource, "list", None)
+                if callable(list_method):
+                    for idx in range(0, len(remaining), 50):
+                        batch_ids = [entry.uploaded_video_id for entry, _, _, _ in remaining[idx:idx + 50]]
+                        resp = list_method(part="processingDetails", id=",".join(batch_ids)).execute()
+                        if isinstance(resp, dict) and "items" in resp:
+                            list_supported = True
+                            for item in resp.get("items", []):
+                                if isinstance(item, dict) and "id" in item:
+                                    item_map[item["id"]] = item
         except Exception as exc:
+            if _is_quota_error(exc):
+                logger.error("Quota exceeded while checking processing status. Stopping remaining thumbnails.")
+                if stop_event is not None:
+                    stop_event.set()
+                failures += _abort_remaining_thumbnails(remaining, report)
+                return failures
             logger.warning(f"Could not poll processingDetails ({exc}); attempting thumbnail uploads directly.")
             list_supported = False
 
         if not list_supported:
-            for entry, outcomes, thumb_idx, label in remaining:
-                failures += _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report)
+            for pos, job in enumerate(remaining):
+                if stop_event is not None and stop_event.is_set():
+                    failures += _abort_remaining_thumbnails(remaining[pos:], report)
+                    return failures
+                entry, outcomes, thumb_idx, label = job
+                fail_inc, hit_quota = _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report, service_lock=service_lock)
+                failures += fail_inc
+                if hit_quota:
+                    logger.error("Quota exceeded during thumbnail upload. Stopping remaining thumbnails.")
+                    if stop_event is not None:
+                        stop_event.set()
+                    failures += _abort_remaining_thumbnails(remaining[pos + 1:], report)
+                    return failures
             return failures
 
         still_waiting = []
-        for job in remaining:
+        for pos, job in enumerate(remaining):
+            if stop_event is not None and stop_event.is_set():
+                failures += _abort_remaining_thumbnails(still_waiting + remaining[pos:], report)
+                return failures
             entry, outcomes, thumb_idx, label = job
             item = item_map.get(entry.uploaded_video_id)
             if item is not None:
@@ -2383,7 +3245,14 @@ def poll_and_upload_thumbnails(service, pending_thumbnails, report=None, *, poll
                 proc_status = "processing"
 
             if proc_status in (None, "succeeded"):
-                failures += _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report)
+                fail_inc, hit_quota = _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report, service_lock=service_lock)
+                failures += fail_inc
+                if hit_quota:
+                    logger.error("Quota exceeded during thumbnail upload. Stopping remaining thumbnails.")
+                    if stop_event is not None:
+                        stop_event.set()
+                    failures += _abort_remaining_thumbnails(still_waiting + remaining[pos + 1:], report)
+                    return failures
             elif proc_status in ("failed", "terminated"):
                 failures += 1
                 outcomes[thumb_idx] = "Thumbnail failed"
@@ -2397,9 +3266,17 @@ def poll_and_upload_thumbnails(service, pending_thumbnails, report=None, *, poll
 
         now_mono = _time.monotonic()
         if now_mono >= deadline:
-            for entry, outcomes, thumb_idx, label in still_waiting:
+            for pos, job in enumerate(still_waiting):
+                entry, outcomes, thumb_idx, label = job
                 logger.warning(f"Timed out after {timeout_seconds:.0f}s waiting for YouTube processing on {entry.uploaded_video_id}; attempting thumbnail upload anyway.")
-                failures += _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report)
+                fail_inc, hit_quota = _upload_pending_thumbnail(service, entry, outcomes, thumb_idx, label, report, service_lock=service_lock)
+                failures += fail_inc
+                if hit_quota:
+                    logger.error("Quota exceeded during thumbnail upload. Stopping remaining thumbnails.")
+                    if stop_event is not None:
+                        stop_event.set()
+                    failures += _abort_remaining_thumbnails(still_waiting[pos + 1:], report)
+                    return failures
             break
 
         elapsed = int(now_mono - start_mono)
@@ -2412,30 +3289,76 @@ def poll_and_upload_thumbnails(service, pending_thumbnails, report=None, *, poll
     return failures
 
 
-def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, *, dry_run=False, legacy_tag_cleanup=False, upload_thumbnails=False, notify_subscribers=False, report=None):
+def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, *, dry_run=False, legacy_tag_cleanup=False, upload_thumbnails=False, notify_subscribers=False, report=None, summary_out=None, max_workers=1, pool_thumbnails=False):
     if service is None and not dry_run:
         raise ValueError("Not authenticated.")
     # The legacy move_files argument is accepted for callers that still pass it.
+    start_mono = _time.monotonic()
     schedule_failures = 0
     attachment_failures = 0
     success_count = 0; planned_count = 0; failed_videos = []; skipped_videos = []
     pending_thumbnails = []
     quota_exceeded = False
-    
-    for index, e in enumerate(video_entries, 1):
+    records = [None] * len(video_entries)
+
+    workers = 1 if dry_run else max(1, min(int(max_workers or 1), len(video_entries) or 1))
+    state_lock = threading.Lock()
+    auth_lock = threading.Lock()
+    service_lock = threading.Lock()
+    stop_event = threading.Event()
+    entry_sizes = {e: (Path(e.filepath).stat().st_size if Path(e.filepath).is_file() else 0) for e in video_entries}
+    entry_sent_bytes = {e: 0 for e in video_entries}
+    total_batch_bytes = max(sum(entry_sizes.values()), 1)
+    active_entries = set()
+    completed_count = 0
+
+    def process_entry(index, e):
+        nonlocal schedule_failures, attachment_failures, success_count, planned_count, quota_exceeded, completed_count
+        if stop_event.is_set():
+            records[index - 1] = {"entry": e, "outcomes": None, "result": "Not attempted (quota exceeded)"}
+            return
+
         label = f"File {index} of {len(video_entries)} • {Path(e.filepath).name}"
+
+        def report_aggregate(target_entry, fallback_stage, fallback_percent):
+            if not report:
+                return
+            if workers <= 1:
+                report(target_entry, f"{fallback_stage} • {label}", fallback_percent)
+                return
+            with state_lock:
+                agg_sent = sum(entry_sent_bytes.values())
+                agg_pct = min(100.0, 100.0 * agg_sent / total_batch_bytes)
+                agg_mbps = (agg_sent / (1024 * 1024)) / max(_time.monotonic() - start_mono, 1e-6)
+                active_n = len(active_entries)
+                done_n = completed_count
+            if active_n:
+                msg = f"Uploading {active_n} active ({done_n}/{len(video_entries)} done) • {agg_pct:.0f}% • {agg_mbps:.1f} MB/s"
+            else:
+                msg = f"{fallback_stage} ({done_n}/{len(video_entries)} done) • {agg_pct:.0f}%"
+            report(target_entry, msg, agg_pct)
+
         def show(stage, percent=0):
-            if report:
-                report(e, f"{stage} • {label}", percent)
+            report_aggregate(e, stage, percent)
+
+        def on_bytes(sent, tot, file_mbps):
+            if workers > 1:
+                with state_lock:
+                    entry_sent_bytes[e] = sent
+            report_aggregate(e, f"Uploading • {100 * sent / max(tot, 1):.0f}%", 100 * sent / max(tot, 1))
 
         show("Preparing")
         try:
             if not e.uploaded_video_id and e.description_file_path and Path(e.description_file_path).stat().st_size == 0:
                 logger.warning(f"SKIPPING upload of {e.filepath}: Metadata file is blank.")
                 e.upload_result = "Skipped (blank metadata)"
+                with state_lock:
+                    entry_sent_bytes[e] = entry_sizes.get(e, 0)
+                    skipped_videos.append(e.title)
+                    completed_count += 1
                 show(e.upload_result)
-                skipped_videos.append(e.title)
-                continue
+                records[index - 1] = {"entry": e, "outcomes": None, "result": e.upload_result}
+                return
             if getattr(e, 'metadata_error', None):
                 raise ValueError(e.metadata_error)
             snippet = {
@@ -2444,26 +3367,66 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
                 'categoryId': e.categoryId,
                 'tags': prepare_tags(e.tags, legacy_cleanup=legacy_tag_cleanup),
             }
-            body = {'snippet': snippet, 'status': {'privacyStatus': 'private', 'selfDeclaredMadeForKids': e.madeForKids}}
+            status_body = {'privacyStatus': 'private', 'selfDeclaredMadeForKids': e.madeForKids}
+            inline_schedule_target = None
+            inline_schedule_missed = False
+            if not e.uploaded_video_id and not e.scheduled_at and e.publishAt:
+                try:
+                    target = datetime.fromisoformat(e.publishAt.replace("Z", "+00:00"))
+                except ValueError as err:
+                    raise ValueError(f"Invalid publishAt timestamp '{e.publishAt}': {err}") from err
+                if target > datetime.now(timezone.utc):
+                    # Fold future publishAt into videos.insert to save a 50-unit videos.update call.
+                    status_body['publishAt'] = e.publishAt
+                    inline_schedule_target = target
+                else:
+                    inline_schedule_missed = True
+
+            body = {'snippet': snippet, 'status': status_body}
             logger.debug("Prepared upload body for %s: %s", e.filepath, body)
             if dry_run:
                 logger.info(
-                    "DRY RUN: file=%s | metadata=%s | thumbnail=%s | tags=%s | part=snippet,status | categoryId=%s | status=%s | planned_publish_at=%s | notifySubscribers=%s | skip_subtitles=%s | upload_thumbnails=%s",
+                    "DRY RUN: file=%s | metadata=%s | thumbnail=%s | tags=%s | part=snippet,status | categoryId=%s | status=%s | planned_publish_at=%s | notifySubscribers=%s | skip_subtitles=%s | upload_thumbnails=%s | pool_thumbnails=%s",
                     e.filepath, e.description_file_path or e.description_source,
                     getattr(e, 'thumbnail_path', None) or getattr(e, 'thumbnail_source', 'None'),
-                    snippet['tags'], snippet['categoryId'], body['status'], e.publishAt, bool(notify_subscribers), skip_subtitles, upload_thumbnails,
+                    snippet['tags'], snippet['categoryId'], body['status'], e.publishAt, bool(notify_subscribers), skip_subtitles, upload_thumbnails, pool_thumbnails,
                 )
-                planned_count += 1
-                continue
-            if not e.uploaded_video_id:
-                e.uploaded_video_id = transfer_video(service, e, body, notify_subscribers, show)
-                success_count += 1
-                logger.info(f"Uploaded: https://youtu.be/{e.uploaded_video_id}")
+                with state_lock:
+                    planned_count += 1
+                thumb_flag = "yes" if upload_thumbnails and getattr(e, 'thumbnail_path', None) else "no"
+                sub_flag = "yes" if not skip_subtitles and getattr(e, 'subtitle_path', None) else "no"
+                records[index - 1] = {"entry": e, "outcomes": None, "result": f"DRY RUN • Thumbnail: {thumb_flag}, Subtitles: {sub_flag}"}
+                return
+
+            with state_lock:
+                active_entries.add(e)
+            try:
+                if not e.uploaded_video_id:
+                    e.uploaded_video_id = transfer_video(
+                        service, e, body, notify_subscribers, show,
+                        auth_lock=auth_lock, service_lock=service_lock,
+                        on_bytes=on_bytes if workers > 1 else None,
+                    )
+                    if inline_schedule_target is not None:
+                        e.scheduled_at = inline_schedule_target
+                    with state_lock:
+                        success_count += 1
+                    logger.info(f"Uploaded: https://youtu.be/{e.uploaded_video_id}")
+            finally:
+                with state_lock:
+                    active_entries.discard(e)
+                    entry_sent_bytes[e] = entry_sizes.get(e, 0)
+
             e.upload_result = "Video uploaded"
             show(e.upload_result, 100)
             outcomes = []
             if e.scheduled_at:
                 outcomes.append(f"Scheduled {e.scheduled_at.astimezone():%Y-%m-%d %H:%M %z}")
+            elif inline_schedule_missed:
+                with state_lock:
+                    schedule_failures += 1
+                outcomes.append("Needs rescheduling")
+                logger.error(f"Needs rescheduling: https://youtu.be/{e.uploaded_video_id}: Publish time passed before upload")
             elif e.publishAt:
                 show("Applying schedule", 100)
                 try:
@@ -2471,16 +3434,22 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
                     if target <= datetime.now(timezone.utc):
                         raise ValueError("Publish time passed before scheduling")
                     status = {**body["status"], "publishAt": e.publishAt}
-                    service.videos().update(part="status", body={
-                        "id": e.uploaded_video_id, "status": status,
-                    }).execute()
+                    with service_lock:
+                        service.videos().update(part="status", body={
+                            "id": e.uploaded_video_id, "status": status,
+                        }).execute()
                     e.scheduled_at = target
                     outcomes.append(f"Scheduled {target.astimezone():%Y-%m-%d %H:%M %z}")
                 except Exception as error:
-                    schedule_failures += 1
+                    with state_lock:
+                        schedule_failures += 1
+                        if _is_quota_error(error):
+                            quota_exceeded = True
+                            stop_event.set()
                     outcomes.append("Needs rescheduling")
                     logger.error(f"Needs rescheduling: https://youtu.be/{e.uploaded_video_id}: {error}")
-            # Queue valid thumbnails so Shorts finish YouTube transcoding before thumbnails.set is called.
+
+            per_video_thumb_idx = None
             if "Thumbnail" in e.uploaded_attachments:
                 outcomes.append("Thumbnail uploaded")
             elif not upload_thumbnails or not e.thumbnail_path:
@@ -2488,11 +3457,21 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
             else:
                 try:
                     _validate_local_thumbnail_file(e.thumbnail_path)
-                    thumb_idx = len(outcomes)
-                    outcomes.append("Thumbnail queued (waiting for processing)")
-                    pending_thumbnails.append((e, outcomes, thumb_idx, label))
+                    if stop_event.is_set():
+                        with state_lock:
+                            attachment_failures += 1
+                        outcomes.append("Thumbnail failed")
+                    else:
+                        thumb_idx = len(outcomes)
+                        outcomes.append("Thumbnail queued (waiting for processing)")
+                        if pool_thumbnails:
+                            with state_lock:
+                                pending_thumbnails.append((e, outcomes, thumb_idx, label))
+                        else:
+                            per_video_thumb_idx = thumb_idx
                 except Exception as error:
-                    attachment_failures += 1
+                    with state_lock:
+                        attachment_failures += 1
                     logger.error(f"Thumbnail failed for https://youtu.be/{e.uploaded_video_id}: {error}")
                     outcomes.append("Thumbnail failed")
 
@@ -2500,46 +3479,177 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
                 outcomes.append("Subtitles uploaded")
             elif skip_subtitles or not e.subtitle_path:
                 outcomes.append("Subtitles skipped")
+            elif stop_event.is_set():
+                with state_lock:
+                    attachment_failures += 1
+                outcomes.append("Subtitles failed")
             else:
                 show("Uploading subtitles", 100)
                 try:
-                    upload_caption(service, e.uploaded_video_id, e.subtitle_path, e.videoLanguage)
+                    with service_lock:
+                        upload_caption(service, e.uploaded_video_id, e.subtitle_path, e.videoLanguage)
                     e.uploaded_attachments.add("Subtitles")
                     outcomes.append("Subtitles uploaded")
                 except Exception as error:
-                    attachment_failures += 1
+                    with state_lock:
+                        attachment_failures += 1
+                        if _is_quota_error(error):
+                            if not quota_exceeded:
+                                logger.error("Quota exceeded during subtitle upload. Stopping remaining operations.")
+                            quota_exceeded = True
+                            stop_event.set()
                     logger.error(f"Subtitles failed for https://youtu.be/{e.uploaded_video_id}: {error}")
                     outcomes.append("Subtitles failed")
 
+            if per_video_thumb_idx is not None:
+                e.upload_result = ", ".join(outcomes)
+                if stop_event.is_set():
+                    outcomes[per_video_thumb_idx] = "Thumbnail failed"
+                    with state_lock:
+                        attachment_failures += 1
+                else:
+                    thumb_fail = poll_and_upload_thumbnails(
+                        service,
+                        [(e, outcomes, per_video_thumb_idx, label)],
+                        report=report,
+                        service_lock=service_lock,
+                        stop_event=stop_event,
+                    )
+                    with state_lock:
+                        attachment_failures += thumb_fail
+                        if stop_event.is_set():
+                            quota_exceeded = True
+
             e.upload_result = ", ".join(outcomes)
             logger.info(f"https://youtu.be/{e.uploaded_video_id} • {e.upload_result}")
+            with state_lock:
+                completed_count += 1
             show(e.upload_result, 100)
-        except Exception as ex: 
+            records[index - 1] = {"entry": e, "outcomes": outcomes, "result": ""}
+        except Exception as ex:
             e.upload_result = f"Upload failed: {ex}"
-            show(e.upload_result)
             logger.error(e.upload_result)
-            failed_videos.append(e.title)
-            if isinstance(ex, HttpError) and ('quota' in str(ex).lower() or 'quota' in getattr(ex, 'reason', '').lower()):
-                logger.error("Quota exceeded. Stopping upload process.")
-                quota_exceeded = True
-                break
+            with state_lock:
+                entry_sent_bytes[e] = entry_sizes.get(e, 0)
+                failed_videos.append(e.title)
+                completed_count += 1
+                if _is_quota_error(ex):
+                    if not quota_exceeded:
+                        logger.error("Quota exceeded. Stopping upload process.")
+                    quota_exceeded = True
+                    stop_event.set()
+            show(e.upload_result)
+            records[index - 1] = {"entry": e, "outcomes": None, "result": e.upload_result}
 
-    if pending_thumbnails and not quota_exceeded:
-        attachment_failures += poll_and_upload_thumbnails(service, pending_thumbnails, report=report)
-            
+    if workers == 1:
+        for index, e in enumerate(video_entries, 1):
+            if stop_event.is_set():
+                records[index - 1] = {"entry": e, "outcomes": None, "result": "Not attempted (quota exceeded)"}
+                continue
+            process_entry(index, e)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(process_entry, index, e) for index, e in enumerate(video_entries, 1)]
+            for fut in futures:
+                fut.result()
+
+    for idx, rec in enumerate(records):
+        if rec is None:
+            records[idx] = {"entry": video_entries[idx], "outcomes": None, "result": "Not attempted (quota exceeded)"}
+
+    if pending_thumbnails:
+        if quota_exceeded or stop_event.is_set():
+            attachment_failures += _abort_remaining_thumbnails(pending_thumbnails, report)
+        else:
+            attachment_failures += poll_and_upload_thumbnails(
+                service,
+                pending_thumbnails,
+                report=report,
+                service_lock=service_lock,
+                stop_event=stop_event,
+            )
+            if stop_event.is_set():
+                quota_exceeded = True
+
+    scheduled_count = 0
+    thumbs_up = thumbs_fail = thumbs_skip = 0
+    subs_up = subs_fail = subs_skip = 0
+    items = []
+    for rec in records:
+        ent = rec["entry"]
+        outcomes_list = rec["outcomes"]
+        if outcomes_list is not None:
+            for token in outcomes_list:
+                if token.startswith("Scheduled "):
+                    scheduled_count += 1
+                elif token == "Thumbnail uploaded":
+                    thumbs_up += 1
+                elif token == "Thumbnail failed":
+                    thumbs_fail += 1
+                elif token == "Thumbnail skipped":
+                    thumbs_skip += 1
+                elif token == "Subtitles uploaded":
+                    subs_up += 1
+                elif token == "Subtitles failed":
+                    subs_fail += 1
+                elif token == "Subtitles skipped":
+                    subs_skip += 1
+            row_result = ", ".join(outcomes_list)
+        else:
+            row_result = rec["result"] or ent.upload_result
+        target_display = f"https://youtu.be/{ent.uploaded_video_id}" if ent.uploaded_video_id else Path(ent.filepath).name
+        items.append({"title": ent.title, "target": target_display, "result": row_result})
+
+    elapsed = _time.monotonic() - start_mono
+    status_line = (
+        f"Videos uploaded: {success_count} • Failed: {len(failed_videos)} • Skipped: {len(skipped_videos)}"
+        f" • Needs rescheduling: {schedule_failures} • Attachment failures: {attachment_failures}"
+        + (" • Select the affected rows and upload again to retry attachments." if attachment_failures else "")
+    )
+    dry_status_line = (
+        f"Dry run preview: {planned_count} planned • Failed: {len(failed_videos)} • Skipped: {len(skipped_videos)}"
+        f" • {format_duration_compact(elapsed)}"
+    )
+    summary = {
+        "mode": "upload",
+        "dry_run": dry_run,
+        "elapsed_seconds": elapsed,
+        "total": len(video_entries),
+        "succeeded": success_count,
+        "planned": planned_count,
+        "scheduled": scheduled_count,
+        "thumbnails_uploaded": thumbs_up,
+        "thumbnails_failed": thumbs_fail,
+        "thumbnails_skipped": thumbs_skip,
+        "subtitles_uploaded": subs_up,
+        "subtitles_failed": subs_fail,
+        "subtitles_skipped": subs_skip,
+        "skipped": len(skipped_videos),
+        "failed": len(failed_videos),
+        "schedule_failures": schedule_failures,
+        "attachment_failures": attachment_failures,
+        "quota_exceeded": quota_exceeded,
+        "note": "",
+        "status_line": dry_status_line if dry_run else f"{status_line} • {format_duration_compact(elapsed)}",
+        "items": items,
+    }
+    if summary_out is not None:
+        summary_out.clear()
+        summary_out.update(summary)
+
     logger.info("\n--- Upload Process Summary ---")
-    logger.info(f"Total processed: {len(video_entries)}")
+    logger.info(f"Total processed: {len(video_entries)} (Duration: {format_duration_compact(elapsed)})")
     if dry_run: logger.info(f"Planned uploads (Dry Run): {planned_count}")
-    logger.info(f"Successfully uploaded: {success_count}")
+    logger.info(f"Successfully uploaded: {success_count} (Scheduled: {scheduled_count})")
+    logger.info(f"Thumbnails -> uploaded: {thumbs_up}, failed: {thumbs_fail}, skipped: {thumbs_skip}")
+    logger.info(f"Subtitles  -> uploaded: {subs_up}, failed: {subs_fail}, skipped: {subs_skip}")
     if skipped_videos: logger.info(f"Skipped (blank metadata): {len(skipped_videos)}")
     if failed_videos:
         logger.error(f"Failed uploads: {len(failed_videos)}")
         for fv in failed_videos: logger.error(f"  - {fv}")
     logger.info("------------------------------")
 
-    return (f"Videos uploaded: {success_count} • Failed: {len(failed_videos)} • Skipped: {len(skipped_videos)}"
-            f" • Needs rescheduling: {schedule_failures} • Attachment failures: {attachment_failures}"
-            + (" • Select the affected rows and upload again to retry attachments." if attachment_failures else ""))
+    return status_line
 
 if __name__ == '__main__':
     MainApp()

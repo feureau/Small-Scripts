@@ -47,6 +47,7 @@ import errno
 import fnmatch
 import glob
 import os
+import re
 import shutil
 import signal
 import struct
@@ -83,6 +84,10 @@ DEFAULT_ARCHIVE_SUBFOLDER = "originals"
 LEGACY_OUTPUT_SUBFOLDER = "cropped_output"
 DEFAULT_BORDER_WIDTH = 120
 DEFAULT_BORDER_COLOR = "red"
+GENERATED_SUFFIX_RE = re.compile(
+    r"^(?:_processed|_\d+x\d+|_(?:sq|port|land)_\d+px)(?:_crop\d+)?(?:_zoom\d+)?(?:_scale\d+)?$",
+    re.IGNORECASE,
+)
 
 try:
     RESAMPLING_FILTER = Image.Resampling.LANCZOS
@@ -279,10 +284,77 @@ def _matches_redo_patterns(
     return False
 
 
+def _get_archived_stems(archive_dir: Path, cache: dict[Path, set[str]]) -> set[str]:
+    cached = cache.get(archive_dir)
+    if cached is not None:
+        return cached
+    stems: set[str] = set()
+    try:
+        for entry in archive_dir.iterdir():
+            if (
+                entry.is_file()
+                and entry.suffix.lower() in SUPPORTED_INPUT_EXTENSIONS
+            ):
+                stems.add(os.path.normcase(entry.stem))
+    except OSError:
+        pass
+    cache[archive_dir] = stems
+    return stems
+
+
+def _candidate_archive_dirs_for(path: Path, cwd: Path, args) -> list[Path]:
+    abs_archive, _ = _resolve_archive_spec(cwd, args.output_dir)
+    dirs: list[Path] = []
+    if abs_archive is not None:
+        if path.parent.is_relative_to(cwd):
+            rel_dir = path.parent.relative_to(cwd)
+            if rel_dir != Path("."):
+                dirs.append(abs_archive / rel_dir)
+        dirs.append(abs_archive)
+    else:
+        dirs.append(path.parent / args.output_dir)
+        if getattr(args, "pool", False):
+            pooled = cwd / args.output_dir
+            if pooled not in dirs:
+                dirs.append(pooled)
+    return dirs
+
+
+def is_processed_output(
+    path: Path, cwd: Path, args, cache: dict[Path, set[str]] | None = None
+) -> bool:
+    if cache is None:
+        cache = {}
+    stem_norm = os.path.normcase(path.stem)
+    suffix_norm = os.path.normcase(getattr(args, "suffix", None) or "")
+    for archive_dir in _candidate_archive_dirs_for(path, cwd, args):
+        for orig_stem in _get_archived_stems(archive_dir, cache):
+            if not stem_norm.startswith(orig_stem):
+                continue
+            remainder = stem_norm[len(orig_stem) :]
+            if remainder == suffix_norm or GENERATED_SUFFIX_RE.match(remainder):
+                return True
+    return False
+
+
+def _matches_file_patterns(path: Path, cwd: Path, patterns: list[str]) -> bool:
+    candidates = [os.path.normcase(path.name).replace("\\", "/")]
+    if path.is_relative_to(cwd):
+        candidates.append(
+            os.path.normcase(str(path.relative_to(cwd))).replace("\\", "/")
+        )
+    for pat in patterns:
+        norm_pat = os.path.normcase(pat).replace("\\", "/")
+        if any(fnmatch.fnmatchcase(cand, norm_pat) for cand in candidates):
+            return True
+    return False
+
+
 def discover_files(args, cwd: Path) -> list[tuple[str, Path | None]]:
     abs_archive, archive_parts = _resolve_archive_spec(cwd, args.output_dir)
+    archive_stem_cache: dict[Path, set[str]] = {}
     if args.redo:
-        candidates: dict[str, Path] = {}
+        candidates: dict[str, Path | None] = {}
         if abs_archive is not None:
             if abs_archive.exists():
                 for p in abs_archive.rglob("*"):
@@ -322,21 +394,45 @@ def discover_files(args, cwd: Path) -> list[tuple[str, Path | None]]:
                     if out_dir is not None:
                         candidates[str(p)] = out_dir
 
+        cwd_is_archive = (
+            abs_archive is not None and cwd.is_relative_to(abs_archive)
+        ) or (
+            abs_archive is None
+            and strip_archive_suffix(cwd, archive_parts) is not None
+        )
+        if not cwd_is_archive:
+            for p in cwd.rglob("*"):
+                if p.is_file() and is_valid_input_path(
+                    p, cwd, args.output_dir, [], allow_archive=False
+                ):
+                    if is_processed_output(p, cwd, args, archive_stem_cache):
+                        continue
+                    candidates.setdefault(str(p), None)
+
         if args.files:
-            selected: dict[str, Path] = {}
+            selected: dict[str, Path | None] = {}
             for path_str, out_dir in candidates.items():
-                if _matches_redo_patterns(Path(path_str), cwd, out_dir, args.files):
-                    selected[path_str] = out_dir
+                p = Path(path_str)
+                if out_dir is not None:
+                    if _matches_redo_patterns(p, cwd, out_dir, args.files):
+                        selected[path_str] = out_dir
+                elif _matches_file_patterns(p, cwd, args.files):
+                    selected[path_str] = None
             for f in args.files:
+                is_glob = glob.has_magic(f)
                 for matched in glob.glob(f, recursive=True):
                     p = Path(os.path.abspath(matched))
-                    if (
-                        p.is_file()
-                        and p.suffix.lower() in SUPPORTED_INPUT_EXTENSIONS
+                    if p.is_file() and is_valid_input_path(
+                        p, cwd, args.output_dir, [], allow_archive=True
                     ):
                         out_dir = resolve_redo_output_dir(p, cwd, args.output_dir)
-                        if out_dir is not None:
-                            selected[str(p)] = out_dir
+                        if (
+                            out_dir is None
+                            and is_glob
+                            and is_processed_output(p, cwd, args, archive_stem_cache)
+                        ):
+                            continue
+                        selected[str(p)] = out_dir
             return [(k, selected[k]) for k in sorted(selected)]
         return [(k, candidates[k]) for k in sorted(candidates)]
 
@@ -346,15 +442,28 @@ def discover_files(args, cwd: Path) -> list[tuple[str, Path | None]]:
             if p.is_file() and is_valid_input_path(
                 p, cwd, args.output_dir, [], allow_archive=False
             ):
-                found[str(p)] = resolve_redo_output_dir(p, cwd, args.output_dir)
+                redo_out = resolve_redo_output_dir(p, cwd, args.output_dir)
+                if redo_out is None and is_processed_output(
+                    p, cwd, args, archive_stem_cache
+                ):
+                    continue
+                found[str(p)] = redo_out
     else:
         for f in args.files:
+            is_glob = glob.has_magic(f)
             for matched in glob.glob(f, recursive=True):
                 p = Path(os.path.abspath(matched))
                 if p.is_file() and is_valid_input_path(
                     p, cwd, args.output_dir, [], allow_archive=True
                 ):
-                    found[str(p)] = resolve_redo_output_dir(p, cwd, args.output_dir)
+                    redo_out = resolve_redo_output_dir(p, cwd, args.output_dir)
+                    if (
+                        redo_out is None
+                        and is_glob
+                        and is_processed_output(p, cwd, args, archive_stem_cache)
+                    ):
+                        continue
+                    found[str(p)] = redo_out
     return [(k, found[k]) for k in sorted(found)]
 
 
@@ -798,7 +907,7 @@ def main():
     parser.add_argument(
         "--redo",
         action="store_true",
-        help="Re-process archived images from the originals folder into their parent folder, overwriting matching outputs",
+        help="Re-process archived images from the originals folder into their parent folder (overwriting matching outputs) and process any new images",
     )
 
     parser.add_argument(
@@ -956,11 +1065,9 @@ def main():
         if args.redo:
             abs_archive, _ = _resolve_archive_spec(cwd, args.output_dir)
             if abs_archive is not None:
-                print(f"No original images found in {abs_archive}.")
+                print(f"No images found in {cwd} or {abs_archive}.")
             else:
-                print(
-                    f"No original images found in '{args.output_dir}' under {cwd}."
-                )
+                print(f"No images or originals found in {cwd}.")
         else:
             print(f"No images found in {cwd}.")
         sys.exit(1)
@@ -1034,6 +1141,11 @@ def main():
                     for p in sorted(changed_paths):
                         if not is_valid_input_path(
                             p, cwd, args.output_dir, args.files
+                        ):
+                            continue
+                        if (
+                            resolve_redo_output_dir(p, cwd, args.output_dir) is None
+                            and is_processed_output(p, cwd, args)
                         ):
                             continue
                         if not wait_until_file_ready(p):

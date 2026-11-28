@@ -57,7 +57,7 @@ For metadata-only work, do not invent an image result or require an extra file i
 
 ### Long-video testing modes
 
-- Package (default when three coordinated alternatives are requested): three distinct title-thumbnail pairs. This evaluates the whole promise, not the isolated effect of a title or image.
+- Package (default for a main-video thumbnail set): three title-thumbnail pairs. Give each a distinct reason to click that the opening sets up and the video delivers. This evaluates the whole promise, not the isolated effect of a title or image.
 - Thumbnail: one selected title paired with three substantially different images. Other title candidates may remain in the copy file but are not part of this test.
 - Title: one selected image paired with three titles. Reuse the image; do not generate three needless copies.
 - None: produce only the requested selected assets.
@@ -69,10 +69,10 @@ For metadata-only work, do not invent an image result or require an extra file i
 These are house defaults, not ranking factors. Explicit user preferences override them.
 
 - No creator/host portrait by default. Relevant fictional characters or real subjects may appear when supported by the source.
-- No added overlay/headline text by default. Any requested text option must be identified separately and match the user's preference; do not silently bake it into the image.
-- No red borders, gratuitous arrows/circles, padded horizontal strips, abstract filler, or glossy plastic 3D aesthetics.
+- Bake one short, bold English headline into each final JPG by default. Write it to add a stake or question to the paired title. Check its spelling, contrast and legibility on the saved image at tile size.
+- Use full-bleed art across the entire canvas. No letterboxing, red borders, gratuitous arrows/circles, padded horizontal strips, abstract filler, or glossy plastic 3D aesthetics.
 - Use concrete, topic-specific scenes with a clear focal hierarchy and cinematic lighting where suitable.
-- Preserve the subject's established visual identity: reference-faithful animated characters for animation; photographic rendering for real people or physical subjects, unless a different treatment is requested.
+- Use supplied character references and relevant episode frames to guide AI generation. Find a clear identity reference when the available frames leave distinguishing traits ambiguous. Include only cast supported by the scene. Preserve the subject's established visual identity: reference-faithful animated characters for animation; photographic rendering for real people or physical subjects, unless a different treatment is requested.
 - When a face appears, default to a closed-mouth expression. Match its emotional intensity to the argument; shock is not compulsory. Recognizability and appropriate emotion matter more than a formula.
 - A title and image may share the subject or reinforcing information. The image should add a useful visual stake, contrast, consequence, or question rather than redundantly restating every word.
 - Create distinct audience hypotheses, not mandatory differences on every color, lens, subject, and composition axis.
@@ -92,7 +92,7 @@ Apply this section when developing or generating images. Metadata-only work does
 
 Build each independent generator prompt from this compact brief, using only the fields that matter:
 
-1. **Asset:** intended use, aspect ratio, requested export size, and exact paired title for context (not in-image text unless requested).
+1. **Asset:** intended use, aspect ratio, requested export size, and exact paired title for context and separately specify the exact in-image headline.
 2. **Promise and visible story:** the viewer's question/stake and one clear action, relationship, or supported contrast; include only the source facts necessary to depict it.
 3. **Cast and reference roles:** permitted subjects, which image/subject establishes each identity and age/outfit, and the few traits or prop details that must stay fixed.
 4. **Composition and treatment:** focal hierarchy, framing, assigned setting, source-appropriate medium, emotion, and lighting; include practical crop/overlay considerations.
@@ -109,12 +109,12 @@ Verified against the official references below on 2026-11-14. Recheck the releva
 | Video title | Maximum 100 characters | Child title lengths are soft editorial preferences |
 | Description submitted through Data API | Maximum 5,000 UTF-8 bytes; title and description exclude < and > | Validate assembled description after hashtags, links, and chapters |
 | Tag budget | Maximum 500 effective characters across tags | yt.py additionally restricts count and character set |
-| Long thumbnail | YouTube recommends 3840 x 2160, 16:9 | Optional 1920 x 1080 convenience export |
-| Shorts cover | YouTube recommends 2160 x 3840, 9:16 | Optional 1080 x 1920 convenience export |
+| Long thumbnail | YouTube recommends 3840 x 2160, 16:9 | Deliver 1920 x 1080 JPG |
+| Shorts cover | YouTube recommends 2160 x 3840, 9:16 | Deliver 1080 x 1920 JPG |
 | Desktop/API thumbnail upload | Maximum 50 MB in the current documentation | Compress appropriately without visible damage |
 | Mobile video-thumbnail upload | Maximum 2 MB | Make a separate smaller export only when needed |
 
-- Export JPG or PNG in a suitable display color space. Verify dimensions, aspect ratio, file size, and visible quality on disk.
+- Export the requested 1080p JPG directly in a suitable display color space. Skip `crop.py` entirely. Verify dimensions, aspect ratio, file size, and visible quality on disk.
 - Request the needed aspect ratio from the image generator. Prefer sufficient native resolution; resizing does not create genuine detail. Avoid stretching. Inspect any crop or extension.
 - A master is a deliverable export, not a claim that the generator produced native 4K detail. Keep the native generated original separately from resized exports. Record requested export size, actual native dimensions (or unknown), each saved export's dimensions/format/color space/file size, and any resizing/cropping. Do not infer native resolution from the prompt's requested size or filename.
 - Desktop Studio currently documents custom Shorts cover uploads. The YouTube app also provides frame selection. Check the actual available route; do not automatically modify a video to manufacture a selectable cover frame.
