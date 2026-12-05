@@ -1033,6 +1033,7 @@ SUBFOLDER_MODE_LABELS = list(SUBFOLDER_MODE_DISPLAY_MAP.values())
 DEFAULT_SUBFOLDER_MODE = "none"
 DEFAULT_OUTPUT_TO_SUBFOLDERS = False
 DEFAULT_SUBFOLDER_BY_SUBTITLE = False
+DEFAULT_GROUP_BY_EDL_SUFFIX = False
 DEFAULT_GROUP_BY_PRESET = False
 DEFAULT_GROUP_BY_VIDEO = False
 DEFAULT_GROUP_BY_RESOLUTION = False
@@ -1161,6 +1162,32 @@ DEFAULT_TITLE_LANGUAGE_FONT_OVERRIDES = {
     "-jp": "FOT-Matisse Pro DB",
     "-ko": "FOT-Matisse Pro DB"
 }
+
+
+def resolve_language_font_override(base_font, overrides, subtitle_path=None):
+    """Return ``(effective_font, matched_suffix)`` without mutating ``base_font``."""
+    if subtitle_path and isinstance(overrides, dict):
+        sub_str = str(subtitle_path)
+        if not sub_str.startswith("embedded:"):
+            stem_lower = os.path.splitext(os.path.basename(sub_str))[0].lower()
+            for suffix, font_override in overrides.items():
+                if suffix and font_override and stem_lower.endswith(suffix.lower()):
+                    return font_override, suffix
+    return base_font, None
+
+
+def effective_subtitle_font(options, subtitle_path=None):
+    """Resolve effective subtitle font from preset font + language overrides."""
+    base_font = options.get("subtitle_font") or DEFAULT_SUBTITLE_FONT
+    sub_p = subtitle_path if subtitle_path is not None else options.get("_job_subtitle_path")
+    return resolve_language_font_override(base_font, options.get("language_font_overrides"), sub_p)
+
+
+def effective_title_font(options, subtitle_path=None):
+    """Resolve effective title font from preset font + title language overrides."""
+    base_font = options.get("title_font") or DEFAULT_TITLE_FONT
+    sub_p = subtitle_path if subtitle_path is not None else options.get("_job_subtitle_path")
+    return resolve_language_font_override(base_font, options.get("title_language_font_overrides"), sub_p)
 DEFAULT_TITLE_FILL_COLOR = "#FFFFFF"
 DEFAULT_TITLE_FILL_ALPHA = 0
 DEFAULT_TITLE_OUTLINE_COLOR = "#000000"
@@ -2410,7 +2437,7 @@ def create_temporary_ass_file(srt_path, options, target_res=None):
 
     play_res_x, play_res_y = target_res if target_res else (1920, 1080)
     res_scale = compute_resolution_scale_factor(play_res_x, play_res_y, options)
-    font_name = options.get('subtitle_font', DEFAULT_SUBTITLE_FONT)
+    font_name, _ = effective_subtitle_font(options, options.get("_job_subtitle_path") or srt_path)
     font_size = options.get('subtitle_font_size', DEFAULT_SUBTITLE_FONT_SIZE)
     bold_flag = "-1" if options.get('subtitle_bold', DEFAULT_SUBTITLE_BOLD) else "0"
     italic_flag = "-1" if options.get('subtitle_italic', DEFAULT_SUBTITLE_ITALIC) else "0"
@@ -3061,16 +3088,7 @@ def create_title_ass_file(title_text, options, target_res=None):
     global CURRENT_TEMP_FILE
     play_res_x, play_res_y = target_res if target_res else (1920, 1080)
     res_scale = compute_resolution_scale_factor(play_res_x, play_res_y, options)
-    font_name = options.get('title_font', DEFAULT_TITLE_FONT)
-    title_overrides = options.get('title_language_font_overrides')
-    if title_overrides and isinstance(title_overrides, dict):
-        sub_path = options.get('segment_subtitle_path') or options.get('subtitle_path') or ''
-        if sub_path:
-            base_name = os.path.basename(sub_path).lower()
-            for sfx, f_override in title_overrides.items():
-                if sfx and (sfx.lower() in base_name):
-                    font_name = f_override
-                    break
+    font_name, _ = effective_title_font(options)
     try:
         font_size = float(options.get('title_font_size', DEFAULT_TITLE_FONT_SIZE)) * res_scale
     except (ValueError, TypeError):
@@ -3542,6 +3560,94 @@ def get_video_chapters(file_path):
         return []
 
 
+def chapter_edl_suffix(video_path, edl_path):
+    """Return only the companion suffix, or None if the stems do not match."""
+    video_stem = os.path.splitext(os.path.basename(video_path))[0]
+    edl_stem = os.path.splitext(os.path.basename(edl_path))[0]
+    if not edl_stem.casefold().startswith(video_stem.casefold()):
+        return None
+    suffix = edl_stem[len(video_stem):]
+    if suffix and suffix[0] not in "-_.":
+        return None
+    return suffix
+
+
+def find_chapter_edls(video_path, suffix_filter):
+    """Find companion marker EDLs by complete video stem and suffix."""
+    patterns = [s.strip().lower() for s in (suffix_filter or "").split(",") if s.strip()]
+    if not patterns:
+        return []
+    directory = os.path.dirname(os.path.abspath(video_path))
+    matches = []
+    for name in sorted(os.listdir(directory), key=str.casefold):
+        if os.path.splitext(name)[1].lower() != ".edl":
+            continue
+        suffix = chapter_edl_suffix(video_path, name)
+        if suffix is None:
+            continue
+        suffix = suffix.lower()
+        if "*" in patterns or suffix in patterns or (not suffix and "default" in patterns):
+            path = os.path.join(directory, name)
+            if os.path.isfile(path):
+                matches.append(path)
+    return matches
+
+
+def job_display_name(job):
+    edl = job.get("chapter_edl_path")
+    suffix = job.get("chapter_edl_suffix")
+    if suffix is None and edl:
+        suffix = chapter_edl_suffix(job["video_path"], edl)
+    edl_tag = f" [EDL: {suffix or 'default'}]" if edl else ""
+    return (f"{os.path.basename(job['video_path'])} {job.get('display_tag', '')}"
+            f"{edl_tag} [{job.get('preset_name', '')}]").strip()
+
+
+def get_edl_chapters(video_path, edl_path):
+    """Convert Resolve marker starts to contiguous render-relative chapters."""
+    from markerinjector import parse_edl
+
+    markers = parse_edl(edl_path)
+    if not markers:
+        raise ValueError(f"No Resolve markers found in {edl_path}")
+    result = safe_ffprobe(
+        [FFPROBE_CMD, "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=r_frame_rate:format=duration", "-of", "json", video_path],
+        "EDL chapter clock")
+    data = json.loads(result.stdout)
+    fps = Fraction(data["streams"][0]["r_frame_rate"])
+    duration = Fraction(data["format"]["duration"])
+    if fps <= 0 or duration <= 0:
+        raise ValueError("Invalid video frame rate or duration")
+    nominal = round(fps)
+    with open(edl_path, encoding="utf-8-sig", errors="replace") as f:
+        drop = bool(re.search(r"^FCM:\s*DROP FRAME", f.read(), re.I | re.M))
+    starts = []
+    for tc, title in markers:
+        h, m, s, frame = map(int, re.split("[:;]", tc))
+        if m >= 60 or s >= 60 or frame >= nominal:
+            raise ValueError(f"Invalid marker timecode: {tc}")
+        frames = ((h * 60 + m) * 60 + s) * nominal + frame
+        if drop or ";" in tc:
+            if fps not in (Fraction(30000, 1001), Fraction(60000, 1001)):
+                raise ValueError(f"Unsupported drop-frame rate: {fps}")
+            dropped = nominal // 15
+            if m % 10 and s == 0 and frame < dropped:
+                raise ValueError(f"Invalid drop-frame timecode: {tc}")
+            minutes = h * 60 + m
+            frames -= dropped * (minutes - minutes // 10)
+        start = Fraction(frames, 1) / fps
+        if start >= duration or (starts and start <= starts[-1][0]):
+            raise ValueError(f"Marker out of range or not strictly increasing: {tc}")
+        starts.append((start, title))
+    return [
+        {"start_time": float(start),
+         "end_time": float(starts[i + 1][0] if i + 1 < len(starts) else duration),
+         "title": title or f"Chapter {i + 1}"}
+        for i, (start, title) in enumerate(starts)
+    ]
+
+
 def extract_embedded_subtitle(video_path, subtitle_index, temp_dir=None):
     temp_subtitle_path = ""
     try:
@@ -3729,7 +3835,8 @@ def get_job_hash(job_options, extra_data=""):
         job_options.get('hybrid_composite_offset_units', DEFAULT_HYBRID_COMPOSITE_OFFSET_UNITS),
         job_options.get('hybrid_layout', ''),
         job_options.get('ambient_engine', DEFAULT_AMBIENT_ENGINE),
-        job_options.get('subtitle_font', ''),
+        (effective_subtitle_font(job_options)[0]
+         if (job_options.get('subtitle_font') or job_options.get('_job_subtitle_path')) else ''),
         job_options.get('subtitle_font_size', ''),
         job_options.get('outline_width', ''),
         job_options.get('shadow_offset_x', ''),
@@ -4314,6 +4421,7 @@ class WorkflowPresetManager:
             "subfolder_mode": DEFAULT_SUBFOLDER_MODE,
             "output_to_subfolders": DEFAULT_OUTPUT_TO_SUBFOLDERS,
             "output_subfolder_by_subtitle": DEFAULT_SUBFOLDER_BY_SUBTITLE,
+            "group_by_edl_suffix": DEFAULT_GROUP_BY_EDL_SUFFIX,
             "group_by_preset": DEFAULT_GROUP_BY_PRESET,
             "group_by_video": DEFAULT_GROUP_BY_VIDEO,
             "group_by_resolution": DEFAULT_GROUP_BY_RESOLUTION,
@@ -4545,6 +4653,7 @@ class WorkflowPresetManager:
         clean_options["hybrid_top_path"] = ""
         clean_options["hybrid_bottom_path"] = ""
         clean_options.pop("_duo_color_mismatch", None)
+        clean_options.pop("_job_subtitle_path", None)
         # v8.65: titles are per-job (detected from JSON or typed for one
         # video); persisting them would stamp one video's title onto every
         # job created from the preset. Use title_fallback_text instead.
@@ -4702,6 +4811,7 @@ class VideoProcessorApp:
         self.trigger_source_orient_filter_var = tk.StringVar(value=TRIGGER_ORIENT_ANY)
         self.trigger_duo_bot_orient_filter_var = tk.StringVar(value=TRIGGER_ORIENT_ANY)
         self.trigger_require_chapters_var = tk.BooleanVar(value=DEFAULT_TRIGGER_REQUIRE_CHAPTERS)
+        self.trigger_edl_suffix_var = tk.StringVar(value="")
         self.output_suffix_override_var = tk.StringVar(value="")
         self.output_suffix_override_var.trace_add("write",
                                                   lambda *args: self._update_selected_jobs("output_suffix_override"))
@@ -4866,6 +4976,7 @@ class VideoProcessorApp:
             value=SUBFOLDER_MODE_DISPLAY_MAP.get(DEFAULT_SUBFOLDER_MODE, "None (Default: Output)"))
         self.output_subfolders_var = tk.BooleanVar(value=DEFAULT_OUTPUT_TO_SUBFOLDERS)
         self.output_subfolder_by_subtitle_var = tk.BooleanVar(value=DEFAULT_SUBFOLDER_BY_SUBTITLE)
+        self.group_by_edl_suffix_var = tk.BooleanVar(value=DEFAULT_GROUP_BY_EDL_SUFFIX)
         self.group_by_preset_var = tk.BooleanVar(value=DEFAULT_GROUP_BY_PRESET)
         self.group_by_video_var = tk.BooleanVar(value=DEFAULT_GROUP_BY_VIDEO)
         self.group_by_resolution_var = tk.BooleanVar(value=DEFAULT_GROUP_BY_RESOLUTION)
@@ -4885,6 +4996,7 @@ class VideoProcessorApp:
         self.test_all_chapters_var = tk.BooleanVar(value=False)
         self.test_chapters_spec_var = tk.StringVar(value="")
         self.orientation_var = tk.StringVar(value=DEFAULT_ORIENTATION)
+        self._last_orientation = DEFAULT_ORIENTATION
         self.aspect_mode_var = tk.StringVar(value=DEFAULT_ASPECT_MODE)
         self.aspect_blur_var = tk.BooleanVar(value=False)
         self.aspect_pixelate_var = tk.BooleanVar(value=False)
@@ -5225,6 +5337,7 @@ class VideoProcessorApp:
         self.hybrid_bot_suffix_var.trace_add('write', lambda *args: self._update_selected_jobs('hybrid_bot_suffix'))
         self.subtitle_font_var = tk.StringVar(value=DEFAULT_SUBTITLE_FONT)
         self.language_font_overrides = copy.deepcopy(DEFAULT_LANGUAGE_FONT_OVERRIDES)
+        self.subtitle_override_label_var = tk.StringVar(value="")
         self.subtitle_font_size_var = tk.StringVar(value=DEFAULT_SUBTITLE_FONT_SIZE)
         self.subtitle_font_size_var.trace_add('write',
                                               lambda *args: self._update_selected_jobs('subtitle_font_size'))
@@ -5320,6 +5433,7 @@ class VideoProcessorApp:
         self.title_end_time_var.trace_add('write', lambda *args: self._update_selected_jobs('title_end_time'))
         self.title_font_var = tk.StringVar(value=DEFAULT_TITLE_FONT)
         self.title_language_font_overrides = copy.deepcopy(DEFAULT_TITLE_LANGUAGE_FONT_OVERRIDES)
+        self.title_override_label_var = tk.StringVar(value="")
         self.title_check_font_compatibility_var = tk.BooleanVar(value=DEFAULT_TITLE_CHECK_FONT_COMPATIBILITY)
         self.title_check_font_compatibility_var.trace_add(
             'write', lambda *args: self._update_selected_jobs('title_check_font_compatibility'))
@@ -5940,6 +6054,13 @@ class VideoProcessorApp:
                                                  variable=self.group_by_language_var,
                                                  command=lambda: self._update_selected_jobs("group_by_language"))
         self.cb_group_language.pack(side=tk.LEFT)
+        cb_group_edl = ttk.Checkbutton(sf_row1b, text="Also Group by EDL Suffix",
+                                       variable=self.group_by_edl_suffix_var,
+                                       command=lambda: self._update_selected_jobs("group_by_edl_suffix"))
+        cb_group_edl.pack(side=tk.LEFT, padx=(15, 0))
+        ToolTip(cb_group_edl, "Put external chapter sets in separate folders (e.g. shorts, shorts-3min), "
+                "after the dynamic range and language folders. Non-EDL jobs are unchanged. "
+                "Subfolder Override takes precedence.")
         sf_row2 = ttk.Frame(subfolder_group)
         sf_row2.pack(fill=tk.X, pady=(4, 0))
         ttk.Label(sf_row2, text="Subfolder Override:").pack(side=tk.LEFT, padx=(0, 5))
@@ -6298,6 +6419,15 @@ class VideoProcessorApp:
                 "If checked and the video has no chapters, the preset is skipped even if "
                 "Video or Subtitle triggers match.")
         row2_1d = ttk.Frame(row2)
+        edl_row = ttk.Frame(row2)
+        edl_row.pack(fill=tk.X, pady=2)
+        ttk.Label(edl_row, text="Chapter EDL suffix:").pack(side=tk.LEFT)
+        edl_entry = ttk.Entry(edl_row, textvariable=self.trigger_edl_suffix_var, width=32)
+        edl_entry.pack(side=tk.LEFT, padx=5)
+        ToolTip(edl_entry, "Blank: embedded chapters as usual. Enter comma-separated suffixes "
+                "(e.g. -shorts,-shorts-3min), default for an unsuffixed EDL, or * for all. "
+                "Each matching companion EDL creates its own chapter-render job. "
+                "With video/subtitle triggers enabled, requires a matching EDL as well.")
         row2_1d.pack(fill=tk.X, pady=2)
         ttk.Label(row2_1d, text="Source/Top Orient:").pack(side=tk.LEFT, padx=(0, 4))
         self.trigger_source_orient_combo = ttk.Combobox(
@@ -7884,7 +8014,8 @@ class VideoProcessorApp:
         self.title_font_combo = ttk.Combobox(font_row1, textvariable=self.title_font_var, width=25)
         self.title_font_combo.pack(side=tk.LEFT, padx=5)
         self.title_font_combo.bind("<<ComboboxSelected>>",
-                                   lambda e: self._update_selected_jobs("title_font"))
+                                   lambda e: (self._update_selected_jobs("title_font"),
+                                              self._refresh_font_override_indicators()))
         self.root.after(100, self._populate_title_fonts)
         ttk.Label(font_row1, text="Size:").pack(side=tk.LEFT, padx=(10, 5))
         ttk.Entry(font_row1, textvariable=self.title_font_size_var, width=5).pack(side=tk.LEFT)
@@ -7898,6 +8029,9 @@ class VideoProcessorApp:
         ttk.Entry(font_row2, textvariable=self.title_spacing_var, width=4).pack(side=tk.LEFT)
         ttk.Label(font_row2, text="Line Spacing:").pack(side=tk.LEFT, padx=(15, 5))
         ttk.Entry(font_row2, textvariable=self.title_line_spacing_var, width=4).pack(side=tk.LEFT)
+        self.title_override_indicator_lbl = ttk.Label(
+            font_row2, textvariable=self.title_override_label_var, foreground="#0066cc")
+        self.title_override_indicator_lbl.pack(side=tk.LEFT, padx=(15, 0))
 
         style_frame = ttk.Frame(general_style_frame)
         style_frame.pack(fill=tk.X, pady=2)
@@ -8179,7 +8313,8 @@ class VideoProcessorApp:
         self.font_combo = ttk.Combobox(font_row1, textvariable=self.subtitle_font_var, width=25)
         self.font_combo.pack(side=tk.LEFT, padx=5)
         self.font_combo.bind("<<ComboboxSelected>>",
-                             lambda e: self._update_selected_jobs("subtitle_font"))
+                             lambda e: (self._update_selected_jobs("subtitle_font"),
+                                        self._refresh_font_override_indicators()))
         self.populate_fonts()
         ttk.Label(font_row1, text="Size:").pack(side=tk.LEFT, padx=(10, 5))
         font_size_entry = ttk.Entry(font_row1, textvariable=self.subtitle_font_size_var, width=5)
@@ -8195,6 +8330,9 @@ class VideoProcessorApp:
         ttk.Entry(font_row2, textvariable=self.subtitle_spacing_var, width=4).pack(side=tk.LEFT)
         ttk.Label(font_row2, text="Line Spacing:").pack(side=tk.LEFT, padx=(15, 5))
         ttk.Entry(font_row2, textvariable=self.subtitle_line_spacing_var, width=4).pack(side=tk.LEFT)
+        self.subtitle_override_indicator_lbl = ttk.Label(
+            font_row2, textvariable=self.subtitle_override_label_var, foreground="#0066cc")
+        self.subtitle_override_indicator_lbl.pack(side=tk.LEFT, padx=(15, 0))
 
         style_frame = ttk.Frame(general_style_frame)
         style_frame.pack(fill=tk.X, pady=2)
@@ -8514,6 +8652,7 @@ class VideoProcessorApp:
                 if s and f:
                     self.language_font_overrides[s] = f
                     self._update_selected_jobs('language_font_overrides')
+                    self._refresh_font_override_indicators()
                     refresh_list()
                     add_dialog.destroy()
 
@@ -8555,6 +8694,7 @@ class VideoProcessorApp:
                         del self.language_font_overrides[old_suffix]
                     self.language_font_overrides[s] = f
                     self._update_selected_jobs('language_font_overrides')
+                    self._refresh_font_override_indicators()
                     refresh_list()
                     edit_dialog.destroy()
 
@@ -8568,6 +8708,7 @@ class VideoProcessorApp:
                 if suffix in self.language_font_overrides:
                     del self.language_font_overrides[suffix]
                     self._update_selected_jobs('language_font_overrides')
+                    self._refresh_font_override_indicators()
                     refresh_list()
 
         ttk.Button(btn_frame, text="Add...", command=add_override).pack(side=tk.LEFT, padx=5)
@@ -8629,6 +8770,7 @@ class VideoProcessorApp:
                 if s and f:
                     self.title_language_font_overrides[s] = f
                     self._update_selected_jobs('title_language_font_overrides')
+                    self._refresh_font_override_indicators()
                     refresh_list()
                     add_dialog.destroy()
 
@@ -8667,6 +8809,7 @@ class VideoProcessorApp:
                         del self.title_language_font_overrides[old_suffix]
                     self.title_language_font_overrides[s] = f
                     self._update_selected_jobs('title_language_font_overrides')
+                    self._refresh_font_override_indicators()
                     refresh_list()
                     edit_dialog.destroy()
 
@@ -8680,12 +8823,38 @@ class VideoProcessorApp:
                 if suffix in self.title_language_font_overrides:
                     del self.title_language_font_overrides[suffix]
                     self._update_selected_jobs('title_language_font_overrides')
+                    self._refresh_font_override_indicators()
                     refresh_list()
 
         ttk.Button(btn_frame, text="Add...", command=add_override).pack(side=tk.LEFT, padx=5)
         ttk.Button(btn_frame, text="Edit...", command=edit_override).pack(side=tk.LEFT, padx=5)
         ttk.Button(btn_frame, text="Remove", command=remove_override).pack(side=tk.LEFT, padx=5)
         ttk.Button(btn_frame, text="Close", command=dialog.destroy).pack(side=tk.RIGHT, padx=5)
+
+    def _refresh_font_override_indicators(self, job=None):
+        """Show the active language font override for the selected job without mutating the preset font."""
+        if job is None:
+            try:
+                sel = self.job_listbox.curselection()
+            except Exception:
+                sel = ()
+            if sel:
+                active_idx = self.job_listbox.index(tk.ACTIVE)
+                if active_idx not in sel:
+                    active_idx = sel[-1]
+                if 0 <= active_idx < len(self.processing_jobs):
+                    job = self.processing_jobs[active_idx]
+        sub_path = job.get("subtitle_path") if isinstance(job, dict) else None
+        if hasattr(self, "subtitle_override_label_var"):
+            sub_eff, sub_sfx = resolve_language_font_override(
+                self.subtitle_font_var.get(), self.language_font_overrides, sub_path)
+            self.subtitle_override_label_var.set(
+                f"Active Override ({sub_sfx}): {sub_eff}" if sub_sfx else "")
+        if hasattr(self, "title_override_label_var"):
+            tit_eff, tit_sfx = resolve_language_font_override(
+                self.title_font_var.get(), self.title_language_font_overrides, sub_path)
+            self.title_override_label_var.set(
+                f"Active Override ({tit_sfx}): {tit_eff}" if tit_sfx else "")
 
     def populate_fonts(self):
         try:
@@ -8869,11 +9038,13 @@ class VideoProcessorApp:
     def _apply_subtitle_to_job(self, index, subtitle_path, display_tag):
         job = self.processing_jobs[index]
         job["subtitle_path"] = subtitle_path
+        if isinstance(job.get("options"), dict):
+            job["options"]["_job_subtitle_path"] = subtitle_path or ""
         self._autofill_title_for_job(job, force=False)
         job["display_tag"] = display_tag
         base_name = os.path.basename(job["video_path"])
         preset_name = job.get("preset_name", "")
-        job["display_name"] = f"{base_name} {display_tag} [{preset_name}]".strip()
+        job["display_name"] = job_display_name(job)
         self.job_listbox.delete(index)
         self.job_listbox.insert(index, job["display_name"])
         self.job_listbox.selection_set(index)
@@ -8888,6 +9059,7 @@ class VideoProcessorApp:
         for index in selected_indices:
             tag = display_tag if display_tag is not None else self._build_display_tag_for_subtitle(subtitle_path)
             self._apply_subtitle_to_job(index, subtitle_path, tag)
+        self._refresh_font_override_indicators()
 
     def _matches_suffix_pattern(self, sub_item, patterns, match_basename=False):
         """Match a subtitle's suffix (or a video's basename when match_basename=True) against patterns."""
@@ -9218,6 +9390,8 @@ class VideoProcessorApp:
     def _toggle_orientation_options(self):
         orientation = self.orientation_var.get()
         current_alignment = self.subtitle_alignment_var.get()
+        hybrid_modes = ("hybrid (stacked)", "hybrid-duo (dual source)")
+        prev_orientation = getattr(self, "_last_orientation", None)
         if orientation in ["horizontal", "vertical"]:
             self.orientation_var.set("horizontal + vertical")
             if orientation == "vertical":
@@ -9225,10 +9399,14 @@ class VideoProcessorApp:
             else:
                 self.merged_aspect_var.set(self.horizontal_aspect_var.get() or DEFAULT_HORIZONTAL_ASPECT)
             orientation = "horizontal + vertical"
-        if orientation in ["hybrid (stacked)", "hybrid-duo (dual source)"]:
-            if current_alignment != "seam":
-                self.last_standard_alignment.set(current_alignment)
-                self.subtitle_alignment_var.set("seam")
+        if orientation in hybrid_modes:
+            if self._is_loading_job_to_gui:
+                if current_alignment != "seam":
+                    self.last_standard_alignment.set(current_alignment)
+            elif prev_orientation not in hybrid_modes and self.hybrid_layout_var.get() != "side_by_side":
+                if current_alignment != "seam":
+                    self.last_standard_alignment.set(current_alignment)
+                    self.subtitle_alignment_var.set("seam")
             self.seam_align_rb.config(state="normal")
             self.seam_h_entry.config(state="normal")
             self.seam_v_entry.config(state="normal")
@@ -9284,6 +9462,7 @@ class VideoProcessorApp:
                 self._set_widget_state_recursive(self.top_file_frame, "disabled")
             if hasattr(self, 'bot_file_frame'):
                 self._set_widget_state_recursive(self.bot_file_frame, "disabled")
+        self._last_orientation = orientation
         self._update_selected_jobs("orientation", "subtitle_alignment", "burn_subtitles")
 
     def _resolve_to_top_sibling(self, video_path, triggers=None):
@@ -10782,7 +10961,7 @@ class VideoProcessorApp:
             "hybrid_top_suffix": self.hybrid_top_suffix_var.get(),
             "hybrid_bot_suffix": self.hybrid_bot_suffix_var.get(),
             "subtitle_font": self.subtitle_font_var.get(),
-            "language_font_overrides": self.language_font_overrides,
+            "language_font_overrides": copy.deepcopy(self.language_font_overrides),
             "subtitle_font_size": self.subtitle_font_size_var.get(),
             "subtitle_spacing": self.subtitle_spacing_var.get(),
             "subtitle_line_spacing": self.subtitle_line_spacing_var.get(),
@@ -10825,6 +11004,7 @@ class VideoProcessorApp:
             "group_by_resolution": SUBFOLDER_MODE_VALUE_MAP.get(
                 self.subfolder_mode_var.get(), "none") == "resolution",
             "output_subfolder_by_subtitle": self.output_subfolder_by_subtitle_var.get(),
+            "group_by_edl_suffix": self.group_by_edl_suffix_var.get(),
             "group_by_preset": self.group_by_preset_var.get(),
             "group_by_video": self.group_by_video_var.get(),
             "group_by_dr": self.group_by_dr_var.get(),
@@ -10874,7 +11054,7 @@ class VideoProcessorApp:
             "title_start_time": self.title_start_time_var.get(),
             "title_end_time": self.title_end_time_var.get(),
             "title_font": self.title_font_var.get(),
-            "title_language_font_overrides": self.title_language_font_overrides,
+            "title_language_font_overrides": copy.deepcopy(self.title_language_font_overrides),
             "title_check_font_compatibility": self.title_check_font_compatibility_var.get(),
             "title_pipeline": self.subtitle_pipeline_var.get(),
             "title_font_size": self.title_font_size_var.get(),
@@ -11000,6 +11180,7 @@ class VideoProcessorApp:
             TRIGGER_DUO_BOT_ORIENT_REVERSE.get(_bot_orient_val, TRIGGER_ORIENT_ANY))
         self.trigger_require_chapters_var.set(
             bool(triggers.get("require_chapters", DEFAULT_TRIGGER_REQUIRE_CHAPTERS)))
+        self.trigger_edl_suffix_var.set(triggers.get("edl_suffix_filter") or "")
         self.output_suffix_override_var.set(preset['options'].get("output_suffix_override", ""))
         self.current_preset_var.set(preset_name)
         selected_indices = self.job_listbox.curselection()
@@ -11008,12 +11189,13 @@ class VideoProcessorApp:
                 job = self.processing_jobs[index]
                 new_options = copy.deepcopy(preset['options'])
                 self._carry_over_job_title(job['options'], new_options)
+                new_options["_job_subtitle_path"] = job.get("subtitle_path") or ""
                 job['options'] = new_options
                 job['preset_name'] = preset_name
                 self._autofill_title_for_job(job, force=False)
                 tag = job.get('display_tag', "")
                 base_name = os.path.basename(job['video_path'])
-                job['display_name'] = f"{base_name} {tag} [{preset_name}]".strip()
+                job['display_name'] = job_display_name(job)
                 self.job_listbox.delete(index)
                 self.job_listbox.insert(index, job['display_name'])
                 self.job_listbox.selection_set(index)
@@ -11043,6 +11225,7 @@ class VideoProcessorApp:
         job = self.processing_jobs[index]
         new_options = copy.deepcopy(options)
         self._carry_over_job_title(job['options'], new_options)
+        new_options["_job_subtitle_path"] = job.get("subtitle_path") or ""
         job['options'] = new_options
         job['preset_name'] = preset_name
         self._autofill_title_for_job(job, force=False)
@@ -11052,7 +11235,7 @@ class VideoProcessorApp:
             if match:
                 tag = match.group(2)
         base_name = os.path.basename(job['video_path'])
-        job['display_name'] = f"{base_name} {tag} [{preset_name}]".strip()
+        job['display_name'] = job_display_name(job)
         self.job_listbox.delete(index)
         self.job_listbox.insert(index, job['display_name'])
         self.job_listbox.selection_set(index)
@@ -11114,6 +11297,7 @@ class VideoProcessorApp:
             "duo_bot_orientation_filter": TRIGGER_DUO_BOT_ORIENT_LOOKUP.get(
                 self.trigger_duo_bot_orient_filter_var.get(), "any"),
             "require_chapters": bool(self.trigger_require_chapters_var.get()),
+            "edl_suffix_filter": self.trigger_edl_suffix_var.get().strip(),
         }
         self.preset_manager.save_preset(name, options, triggers)
         for job in self.processing_jobs:
@@ -11124,6 +11308,7 @@ class VideoProcessorApp:
                 old_options = job["options"]
                 job["options"] = copy.deepcopy(options)
                 self._carry_over_job_title(old_options, job["options"])
+                job["options"]["_job_subtitle_path"] = job.get("subtitle_path") or ""
                 if top_p:
                     job["options"]["hybrid_top_path"] = top_p
                 if bot_p:
@@ -11267,13 +11452,14 @@ class VideoProcessorApp:
                 else:
                     vt = "Never"
             scan_s = bool(trig.get('on_scan_subs', False))
-            if vt != "Never" or scan_s:
+            if vt != "Never" or scan_s or trig.get("edl_suffix_filter"):
                 active_preset_summaries.append(
                     f"'{p_name}' [fmt={p['options'].get('output_format')}, "
                     f"source_hdr_filter={trig.get('source_hdr_filter', 'any')!r}, "
                     f"src_orient={trig.get('source_orientation_filter', 'any')!r}, "
                     f"bot_orient={trig.get('duo_bot_orientation_filter', 'any')!r}, "
                     f"require_chapters={bool(trig.get('require_chapters', False))}, "
+                    f"edl_suffix={trig.get('edl_suffix_filter')!r}, "
                     f"video_trigger={vt!r}, video_exclude={trig.get('video_exclude_suffix')!r}, "
                     f"on_scan_subs={scan_s}, "
                     f"suffix_mode={s_mode!r}, suffix_filter={s_filter!r}, "
@@ -11378,7 +11564,8 @@ class VideoProcessorApp:
                     else:
                         video_trigger = "Never"
                 on_scan_subs = bool(triggers.get('on_scan_subs', False))
-                is_active_preset = (video_trigger != "Never") or on_scan_subs
+                edl_filter = (triggers.get("edl_suffix_filter") or "").strip()
+                is_active_preset = (video_trigger != "Never") or on_scan_subs or bool(edl_filter)
                 is_curr_selected = (preset_name == curr_gui_preset)
 
                 if not is_active_preset:
@@ -11402,7 +11589,7 @@ class VideoProcessorApp:
                           f"'{_src_orient_filter}', but '{os.path.basename(video_path)}' is "
                           f"'{_source_orient}' ({_src_info.get('width')}x{_src_info.get('height')}).")
                     continue
-                if bool(triggers.get("require_chapters", False)):
+                if bool(triggers.get("require_chapters", False)) and not edl_filter:
                     if not _video_chapters_checked:
                         _chapters = get_video_chapters(video_path)
                         _video_chapters_checked = True
@@ -11485,21 +11672,27 @@ class VideoProcessorApp:
                     preset_detected_subs = detected_subs
                 has_preset_subs = len(preset_detected_subs) > 0
 
+                if edl_filter and video_trigger == "Never" and not on_scan_subs:
+                    added = self._create_job_entry(video_path, None, preset['options'],
+                                                   preset_name, "[No Subtitles]")
+                    files_processed_count += added
+                    video_jobs_added += added
+
                 if video_trigger == "Always (Clean/Backup)":
                     print(f"  [PRESET MATCH] '{preset_name}': matched video_trigger='Always (Clean/Backup)' -> adding [No Subtitles] job.")
-                    if self._create_job_entry(video_path, None, preset['options'],
-                                              preset_name, "[No Subtitles]",
-                                              allow_auto_detect_subs=False):
-                        files_processed_count += 1
-                        video_jobs_added += 1
+                    added = self._create_job_entry(video_path, None, preset['options'],
+                                                   preset_name, "[No Subtitles]",
+                                                   allow_auto_detect_subs=False)
+                    files_processed_count += added
+                    video_jobs_added += added
                 elif video_trigger == "Fallback (If No Subs)":
                     if not has_preset_subs:
                         print(f"  [PRESET MATCH] '{preset_name}': matched video_trigger='Fallback (If No Subs)' (0 subs) -> adding [No Subtitles] job.")
-                        if self._create_job_entry(video_path, None, preset['options'],
-                                                  preset_name, "[No Subtitles]",
-                                                  allow_auto_detect_subs=False):
-                            files_processed_count += 1
-                            video_jobs_added += 1
+                        added = self._create_job_entry(video_path, None, preset['options'],
+                                                       preset_name, "[No Subtitles]",
+                                                       allow_auto_detect_subs=False)
+                        files_processed_count += added
+                        video_jobs_added += added
                     elif not on_scan_subs:
                         print(f"  [PRESET SKIP] '{preset_name}': video_trigger='Fallback (If No Subs)' and on_scan_subs=False, "
                               f"but video has {len(preset_detected_subs)} subtitle(s).")
@@ -11565,10 +11758,10 @@ class VideoProcessorApp:
                             if match:
                                 print(f"  [PRESET MATCH] '{preset_name}': subtitle {sub['display_tag']} "
                                       f"(suffix={sub['suffix']!r}) matched (mode={filter_mode!r}, filter={filter_suffix!r}).")
-                                if self._create_job_entry(video_path, sub['path'], preset['options'],
-                                                          preset_name, sub['display_tag']):
-                                    files_processed_count += 1
-                                    video_jobs_added += 1
+                                added = self._create_job_entry(video_path, sub['path'], preset['options'],
+                                                               preset_name, sub['display_tag'])
+                                files_processed_count += added
+                                video_jobs_added += added
                             else:
                                 print(f"  [SUB-SKIP] '{preset_name}': subtitle {sub['display_tag']} "
                                       f"(suffix={sub['suffix']!r}) skipped -> {reject_reason}")
@@ -11602,6 +11795,7 @@ class VideoProcessorApp:
         suffix_mode = triggers.get('suffix_mode', 'restrict' if suffix_val is not None else 'all')
 
         print(f"\n[MANUAL-ADD] Adding {len(selected_indices)} selected video(s) with preset '{preset_name}'...")
+        added = 0
         for index in selected_indices:
             actual_index = self.filtered_input_indices[index]
             video_path = self.input_files[actual_index]
@@ -11619,13 +11813,13 @@ class VideoProcessorApp:
                     detected_subs = matching_subs
             preferred_sub = self._pick_preferred_subtitle(detected_subs)
             if preferred_sub:
-                self._create_job_entry(video_path, preferred_sub["path"], preset['options'],
+                added += self._create_job_entry(video_path, preferred_sub["path"], preset['options'],
                                        preset_name, preferred_sub["display_tag"])
             else:
-                self._create_job_entry(video_path, None, preset['options'],
+                added += self._create_job_entry(video_path, None, preset['options'],
                                        preset_name, "[No Subtitles]",
                                        allow_auto_detect_subs=False)
-        self.update_status(f"Added {len(selected_indices)} jobs manually.")
+        self.update_status(f"Added {added} jobs manually.")
 
     def remove_from_input_queue(self):
         selected_indices = list(self.input_listbox.curselection())
@@ -11654,6 +11848,30 @@ class VideoProcessorApp:
             self.job_listbox.delete(index)
 
     def _create_job_entry(self, video_path, subtitle_path, options, preset_name, display_tag, allow_auto_detect_subs=True):
+        preset = self.preset_manager.get_preset(preset_name) if preset_name else None
+        triggers = preset.get("triggers", {}) if preset else {}
+        edl_filter = (triggers.get("edl_suffix_filter") or "").strip()
+        if not edl_filter:
+            return int(self._create_single_job_entry(video_path, subtitle_path, options, preset_name,
+                                                    display_tag, allow_auto_detect_subs))
+        source = (self._resolve_to_top_sibling(video_path, triggers=triggers)
+                  if options.get("orientation") == "hybrid-duo (dual source)" else video_path)
+        paths = find_chapter_edls(source, edl_filter)
+        if not paths:
+            print(f"[EDL-SKIP] No matching chapter EDL for {source}: {edl_filter}")
+        count = 0
+        for path in paths:
+            try:
+                get_edl_chapters(source, path)
+            except Exception as exc:
+                print(f"[EDL-SKIP] {path}: {exc}")
+                continue
+            count += int(self._create_single_job_entry(video_path, subtitle_path, options, preset_name,
+                                                       display_tag, allow_auto_detect_subs, path))
+        return count
+
+    def _create_single_job_entry(self, video_path, subtitle_path, options, preset_name, display_tag,
+                                 allow_auto_detect_subs=True, chapter_edl_path=None):
         options = copy.deepcopy(options)
         orientation = options.get("orientation", DEFAULT_ORIENTATION)
         preset = self.preset_manager.get_preset(preset_name) if preset_name else None
@@ -11699,12 +11917,7 @@ class VideoProcessorApp:
                 if os.path.exists(bot_path):
                     options["hybrid_bottom_path"] = bot_path
 
-        if subtitle_path:
-            overrides = options.get("language_font_overrides", {})
-            for suffix, font in overrides.items():
-                if subtitle_path.lower().endswith(f"{suffix}.srt") or subtitle_path.lower().endswith(f"{suffix}.ass"):
-                    options["subtitle_font"] = font
-                    break
+        options["_job_subtitle_path"] = subtitle_path or ""
 
         if options.get("output_format") == "hdr":
             if "hdr_embed_lut" not in options:
@@ -11724,6 +11937,9 @@ class VideoProcessorApp:
             "options": options,
             "preset_name": preset_name,
             "display_tag": display_tag,
+            "chapter_edl_path": chapter_edl_path,
+            "chapter_edl_suffix": (chapter_edl_suffix(video_path, chapter_edl_path)
+                                   if chapter_edl_path else None),
         }
         self._autofill_title_for_job(new_job, force=False)
 
@@ -11735,7 +11951,8 @@ class VideoProcessorApp:
                             else existing_job.get("video_path"))
             if (existing_vid == video_path
                     and get_job_hash(existing_job.get("options", {})) == new_job_hash
-                    and existing_job.get("subtitle_path") == subtitle_path):
+                    and existing_job.get("subtitle_path") == subtitle_path
+                    and existing_job.get("chapter_edl_path") == chapter_edl_path):
                 print(f"[INFO] Skipping duplicate job for: "
                       f"{os.path.basename(video_path)} {display_tag} [{preset_name}]")
                 return False
@@ -11754,7 +11971,7 @@ class VideoProcessorApp:
             except Exception as e:
                 print(f"[WARN] Could not probe hybrid-duo pair: {e}")
 
-        new_job["display_name"] = f"{os.path.basename(video_path)} {display_tag} [{preset_name}]"
+        new_job["display_name"] = job_display_name(new_job)
         self.processing_jobs.append(new_job)
         self.job_listbox.insert(tk.END, new_job["display_name"])
         try:
@@ -11854,6 +12071,7 @@ class VideoProcessorApp:
                 if hasattr(self, 'trigger_require_chapters_var'):
                     self.trigger_require_chapters_var.set(
                         bool(triggers.get("require_chapters", DEFAULT_TRIGGER_REQUIRE_CHAPTERS)))
+                self.trigger_edl_suffix_var.set(triggers.get("edl_suffix_filter") or "")
         else:
             self.current_preset_var.set("")
             self.update_gui_from_job_options(selected_job)
@@ -11885,6 +12103,7 @@ class VideoProcessorApp:
                 self.trigger_duo_bot_orient_filter_var.set(TRIGGER_ORIENT_ANY)
             if hasattr(self, 'trigger_require_chapters_var'):
                 self.trigger_require_chapters_var.set(False)
+            self.trigger_edl_suffix_var.set("")
         self._suppress_subtitle_path_trace = True
         self.subtitle_path_var.set(selected_job.get('subtitle_path') or "")
         self._suppress_subtitle_path_trace = False
@@ -12003,6 +12222,8 @@ class VideoProcessorApp:
         self.group_by_resolution_var.set(mode == "resolution")
         self.output_subfolder_by_subtitle_var.set(
             options.get("output_subfolder_by_subtitle", DEFAULT_SUBFOLDER_BY_SUBTITLE))
+        self.group_by_edl_suffix_var.set(
+            options.get("group_by_edl_suffix", DEFAULT_GROUP_BY_EDL_SUFFIX))
         self.group_by_preset_var.set(options.get("group_by_preset", DEFAULT_GROUP_BY_PRESET))
         self.group_by_video_var.set(options.get("group_by_video", DEFAULT_GROUP_BY_VIDEO))
         self.group_by_dr_var.set(options.get("group_by_dr", DEFAULT_GROUP_BY_DR))
@@ -12156,7 +12377,8 @@ class VideoProcessorApp:
         self.hybrid_bot_suffix_var.set(options.get("hybrid_bot_suffix", "-bot"))
         self._update_hybrid_ui_labels()
         self.subtitle_font_var.set(options.get("subtitle_font", DEFAULT_SUBTITLE_FONT))
-        self.language_font_overrides = options.get("language_font_overrides", copy.deepcopy(DEFAULT_LANGUAGE_FONT_OVERRIDES))
+        self.language_font_overrides = copy.deepcopy(
+            options.get("language_font_overrides", DEFAULT_LANGUAGE_FONT_OVERRIDES))
         self.subtitle_font_size_var.set(options.get("subtitle_font_size", DEFAULT_SUBTITLE_FONT_SIZE))
         self.subtitle_spacing_var.set(options.get("subtitle_spacing", DEFAULT_SUBTITLE_SPACING))
         self.subtitle_line_spacing_var.set(options.get("subtitle_line_spacing", DEFAULT_SUBTITLE_LINE_SPACING))
@@ -12343,6 +12565,7 @@ class VideoProcessorApp:
         self._update_audio_options_ui()
         self._on_delivery_target_changed()
         self._update_color_preset_options()
+        self._refresh_font_override_indicators(job)
         self._is_loading_job_to_gui = False
 
     def duplicate_selected_jobs(self):
@@ -12978,6 +13201,14 @@ class VideoProcessorApp:
             safe_subtitle_folder_name = re.sub(r'[\\/*?:"<>|]', "", tag).strip()
             if safe_subtitle_folder_name:
                 sub_paths.append(safe_subtitle_folder_name)
+        if options.get("group_by_edl_suffix", DEFAULT_GROUP_BY_EDL_SUFFIX) and job.get("chapter_edl_path"):
+            edl_suffix = job.get("chapter_edl_suffix")
+            if edl_suffix is None:
+                edl_suffix = chapter_edl_suffix(job["video_path"], job["chapter_edl_path"])
+            if edl_suffix is None and options.get("hybrid_top_path"):
+                edl_suffix = chapter_edl_suffix(options["hybrid_top_path"], job["chapter_edl_path"])
+            folder = re.sub(r'[\\/*?:"<>|]', "", edl_suffix or "").strip().strip("-_. ")
+            sub_paths.append(folder or "default-edl")
         return sub_paths
 
     def _get_resolution_subfolder_name(self, options, job, orientation):
@@ -13119,6 +13350,13 @@ class VideoProcessorApp:
     def build_ffmpeg_command_and_run(self, job, orientation):
         global CURRENT_TEMP_FILE, CURRENT_JOB_TEMP_DIR
         options = copy.deepcopy(job['options'])
+        chapter_edl_path = job.get("chapter_edl_path")
+        if chapter_edl_path:
+            options["render_by_chapters"] = True
+            # Subtitle timestamps must be rebased to each external chapter.
+            sub = job.get("subtitle_path") or ""
+            if sub.lower().endswith(".srt") or sub.startswith("embedded:"):
+                options["split_subtitles_by_chapter"] = True
         encoder_backend = options.get("encoder_backend", DEFAULT_ENCODER_BACKEND)
         requested_orientation = orientation
         orientation = self._resolve_orientation(options, requested_orientation)
@@ -13164,13 +13402,23 @@ class VideoProcessorApp:
         suffix = override if override else job.get('preset_name', "")
         safe_suffix = re.sub(r'[\\/*?:"<>|]', "", suffix).strip().replace(" ", "_")
         name_parts = [original_basename]
+        if chapter_edl_path:
+            edl_suffix = job.get("chapter_edl_suffix")
+            if edl_suffix is None:
+                edl_suffix = chapter_edl_suffix(job["video_path"], chapter_edl_path)
+            if edl_suffix is None and options.get("hybrid_top_path"):
+                edl_suffix = chapter_edl_suffix(options["hybrid_top_path"], chapter_edl_path)
+            # Append only the companion suffix, never the complete EDL stem.
+            name_parts[0] += edl_suffix or ""
         if safe_tag:
             name_parts.append(safe_tag)
         if safe_suffix:
             name_parts.append(safe_suffix)
         base_name_without_hash = "_".join(filter(None, name_parts))
         chapters = []
-        if options.get("render_by_chapters"):
+        if chapter_edl_path:
+            chapters = get_edl_chapters(job["video_path"], chapter_edl_path)
+        elif options.get("render_by_chapters"):
             try:
                 chapters = get_video_chapters(job['video_path'])
             except Exception as e:
@@ -13198,13 +13446,19 @@ class VideoProcessorApp:
             )
             if need_ch_meta:
                 top_sibling = (options.get("hybrid_top_path") or "").strip() if orientation == "hybrid-duo (dual source)" else ""
-                ch_meta_path = find_chapter_metadata_json_file(
-                    job['video_path'],
-                    subtitle_path=job.get('subtitle_path'),
-                    explicit_path=options.get("chapter_metadata_json_path", ""),
-                    json_suffix=options.get("chapter_json_suffix", DEFAULT_CHAPTER_JSON_SUFFIX),
-                    top_sibling_path=top_sibling,
-                )
+                edl_json = os.path.splitext(chapter_edl_path)[0] + ".json" if chapter_edl_path else ""
+                # Do not accidentally attach a different EDL's chapter metadata
+                # (e.g. -shorts.json to the -shorts-3min chapter list).
+                if chapter_edl_path and not options.get("chapter_metadata_json_path"):
+                    ch_meta_path = edl_json if os.path.isfile(edl_json) else None
+                else:
+                    ch_meta_path = find_chapter_metadata_json_file(
+                        job['video_path'],
+                        subtitle_path=job.get('subtitle_path'),
+                        explicit_path=options.get("chapter_metadata_json_path", ""),
+                        json_suffix=options.get("chapter_json_suffix", DEFAULT_CHAPTER_JSON_SUFFIX),
+                        top_sibling_path=top_sibling,
+                    )
                 if ch_meta_path:
                     chapter_metadata = load_chapter_metadata_json(ch_meta_path)
                     if chapter_metadata is not None:
@@ -13221,10 +13475,14 @@ class VideoProcessorApp:
                   f"(chapters: {[idx + 1 for idx, _ in chapter_iter]})")
         for i, chapter in chapter_iter:
             ch_options = copy.deepcopy(options)
+            ch_options["_job_subtitle_path"] = job.get("subtitle_path") or ""
+            segment_job = job
             if options.get("render_by_chapters"):
                 ch_title = chapter.get('title') or f"Chapter_{i + 1}"
                 safe_ch_title = re.sub(r'[\\/*?:"<>|]', "", ch_title).strip().replace(" ", "_")
                 extra_hash_data = f"{job['video_path']}_{i}_{safe_ch_title}"
+                if chapter_edl_path:
+                    extra_hash_data += f"_{chapter_edl_path}_{chapter['start_time']}_{chapter['end_time']}"
                 ch_job_hash = get_job_hash(ch_options, extra_hash_data)
                 base_chunk = _build_safe_output_base_chunk(
                     output_dir, base_name_without_hash, ch_job_hash, ch_options,
@@ -13253,6 +13511,10 @@ class VideoProcessorApp:
                     if success:
                         print(f"       -> Exported {os.path.basename(ch_srt_file)}")
                         ch_options["segment_subtitle_path"] = ch_srt_file
+                    elif chapter_edl_path:
+                        # An empty SRT segment must not fall back to the whole
+                        # video's subtitles on a chapter-local timeline.
+                        segment_job = dict(job, subtitle_path=None)
                 if chapter_metadata is not None:
                     ch_meta = resolve_chapter_metadata_entry(chapter_metadata, i, chapter)
                     if ch_meta:
@@ -13277,7 +13539,7 @@ class VideoProcessorApp:
                 ch_output_file = os.path.join(output_dir, f"{base_chunk}{out_ext}")
                 ch_srt_file = os.path.join(output_dir, f"{base_chunk}.srt")
             base_dir = os.path.dirname(job['video_path']) if self.output_mode == 'local' else os.getcwd()
-            self._process_single_render_segment(job, ch_output_file, orientation, ch_options, output_dir,
+            self._process_single_render_segment(segment_job, ch_output_file, orientation, ch_options, output_dir,
                                                 base_dir=base_dir)
             last_rendered_file = ch_output_file
         if do_subtitle_split and temp_extracted_srt and job['subtitle_path'].startswith("embedded:"):
@@ -13286,6 +13548,7 @@ class VideoProcessorApp:
 
     def _process_single_render_segment(self, job, output_file, orientation, options, output_dir, base_dir=None):
         global CURRENT_TEMP_FILE, CURRENT_JOB_TEMP_DIR
+        options["_job_subtitle_path"] = job.get("subtitle_path") or ""
         ass_burn_path, temp_extracted_srt_path = None, None
         nvencc_subburn_path = None
         title_ass_path = None
@@ -13405,7 +13668,7 @@ class VideoProcessorApp:
                     if ass_burn_path:
                         created_ass_files.append(ass_burn_path)
                     if options.get("subtitle_check_font_compatibility", DEFAULT_SUBTITLE_CHECK_FONT_COMPATIBILITY):
-                        chk_font = options.get("subtitle_font", DEFAULT_SUBTITLE_FONT)
+                        chk_font, _ = effective_subtitle_font(options, job.get("subtitle_path"))
                         chk_res = check_subtitle_font_compatibility(subtitle_source_file, chk_font)
                         if chk_res:
                             sample_str = "', '".join(chk_res["samples"])
@@ -13447,15 +13710,7 @@ class VideoProcessorApp:
                                                         keep_emoji=keep_emoji)
                 if title_text:
                     if options.get("title_check_font_compatibility", DEFAULT_TITLE_CHECK_FONT_COMPATIBILITY):
-                        chk_font = options.get("title_font", DEFAULT_TITLE_FONT)
-                        title_overrides = options.get("title_language_font_overrides")
-                        sub_path = job.get('subtitle_path') or options.get('segment_subtitle_path') or ''
-                        if title_overrides and isinstance(title_overrides, dict) and sub_path:
-                            base_name = os.path.basename(sub_path).lower()
-                            for sfx, f_override in title_overrides.items():
-                                if sfx and (sfx.lower() in base_name):
-                                    chk_font = f_override
-                                    break
+                        chk_font, _ = effective_title_font(options, job.get("subtitle_path"))
                         chk_res = check_font_compatibility_for_text(title_text, chk_font)
                         if chk_res:
                             sample_str = "', '".join(chk_res["samples"])

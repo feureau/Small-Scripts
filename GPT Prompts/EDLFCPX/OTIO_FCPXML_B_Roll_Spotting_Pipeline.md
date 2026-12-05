@@ -9,9 +9,9 @@ I have an edited talking-head / video-essay assembly in a project folder (`<proj
 ### QUICK CLARIFICATION CHECK (Ask Before Compiling Only If Ambiguous)
 
 Confirm or default cleanly to:
-1. **Track Layout**: **Option B (Recommended Default)** — Checkerboard B-roll on `V1/A1` & `V2/A2` (`enabled=true`) with Camera A-roll tucked on `V3` (`enabled=false`) for optional 1-click cut-ins. *(Alternative Option A: Camera on `V1`, B-roll checkerboard on `V2`–`V3`.)*
+1. **Track layout.** Alternate source footage on V1/A1 and V2/A2 for the full edit. Keep slides on V3 and camera on V5 with V5 disabled by default.
 2. **B-Roll Audio (`A1`/`A2`)**: Preserve **original channel layout (`5.1` `[1..6]`, `Stereo` `[1..2]`, or `Mono` `[1]`)** at `0 dB` (unmuted) for Fairlight mixing / punch-ins (or mute if explicitly requested).
-3. **Talking-Head Audio Routing (`A5`/`A6`)**: For multi-track OBS `.mkv` recordings (6×5.1 streams = 36 channels), route **OBS Track 5 (`Ch 25`)** to `A5`, and populate **`A6` (`Ch 31`, OBS Track 6)** only when `0:a:5` has active signal (`max_volume > -50.0 dB`) or is explicitly requested (otherwise keep `Audio 6` as an empty `"Mono"` spacer track).
+3. **Talking-head audio routing.** Use the [verified project audio routing](OTIO_FCPXML_EDL_Talkinghead_Auto_Edit_Pipeline.md#phase-1-constant-gain-extraction-rms-chunking--whisper-cache) from the cutlist. Center A5 and optional A6 independently.
 4. **Coverage Density**: `100%` continuous checkerboard B-roll from frame `0` to `total_edited_frames` (`0` black frames).
 
 ---
@@ -49,6 +49,14 @@ Confirm or default cleanly to:
 
 ### PHASE 1: NARRATIVE-DRIVEN VARIABLE-DURATION 2-TIER B-ROLL SPOTTING & ANTI-HALLUCINATION VERIFICATION
 
+### Cue list and source scouting
+
+Use the project's edit cue list as the shot brief. Match each excerpt to its spoken beat, scene intent and exact approved source edition. Confirm that the selected movie or episode actually contains the scene and inspect the shot across the proposed source range. For an unavailable scene, follow the cue's approved fallback on V3. In full-checkerboard mode, place relevant approved source footage underneath on V1/V2 and label it as illustrative in the spotting sheet. Check full coverage with V3 hidden.
+
+Reuse source scouting sheets when available. Save reusable sheets as `<source stem> - Scouting Contact Sheet.jpg` beside the matching movie or episode, with readable source timecodes. Save mixed-source edit verification sheets and cut-specific checks in the project’s `.work/` folder.
+
+Before choosing clip framing, look beside the source video for `<source stem> - Framing.json`. Save reusable findings there with the source filename, size and modification time, encoded dimensions, sample aspect ratio, baked-in bar status, and the source ranges and timecodes checked. Inspect the source pixels to distinguish encoded bars from bars added by the Resolve viewer or project scaling. Record “no baked-in bars observed” only for the sampled footage. If the file has changed or the planned excerpt lies outside checked ranges, sample that excerpt and update the sidecar. When a Transform Zoom has been validated, record both zoom axes and the tested timeline dimensions and input scaling.
+
 Generate the editorial B-roll plan (`03_Transcripts/broll_plan.json`) and 5-column Markdown spotting sheet (`<proj_dir>/04_Timelines/B-Roll/<stem>_broll_spotting_sheet.md`) following the **`v7` Clause-Safe, Bleed-Verified Spotting Rules**:
 
 1. **Clause-Safe Atomization, Breath-Pause Snapping & Pacing Tiers (`2.0s–22.0s`, NO Uniform `~8s` Boxes)**:
@@ -83,7 +91,7 @@ Generate the editorial B-roll plan (`03_Transcripts/broll_plan.json`) and 5-colu
 
 3. **Zero-Overlap, Zero-Shift Compilation & Pacing Guard**:
    - **NEVER invent or guess source timestamps.** Assert every pick's `[src_in, src_out]` lies within `[0, ep.total_frames]` (`src_out = src_in + rec_dur`, `100%` speed) and respects **`src_out_s <= ceiling`** from `<broll_dir>/episode_ceilings.json` (`0` credit or fade-to-black bleeds).
-   - Compile via strict validation (`compile_picks.py`): require **100% LLM coverage, `0` same-source overlaps (`> 0.05s`), `0` out-of-bounds cues, `0` credit/fade bleeds, `0` programmatic shifting, `0` unapproved-source clips, and `0` fallback**.
+   - Compile via strict validation (`compile_picks.py`): require **100% LLM coverage, `0` same-source overlaps (`> 0.05s`), `0` out-of-bounds cues, `0` credit/fade bleeds, `0` programmatic shifting, `0` unapproved-source clips, and no undocumented fallback**.
    - **Pacing & Anti-Uniformity Assertions**:
      - `picks[i].end_atom_idx + 1 == picks[i+1].start_atom_idx` (`1..K` contiguous),
      - Hard bounds: `min_dur >= 1.8s` and `max_dur <= 22.0s` (unless explicitly overridden by `*Guideline*.txt`),
@@ -100,7 +108,7 @@ Generate the editorial B-roll plan (`03_Transcripts/broll_plan.json`) and 5-colu
 
 > **CRITICAL INTERCHANGE FINDING FOR DAVINCI RESOLVE**:
 > - **Use `.otio` (`Resolve_OTIO v1.0`) as the primary deliverable for DaVinci Resolve.** Resolve's FCP7 `xmeml` XML importer collapses `5.1` `<track>`s down to mono `[1]` and fails to route cross-stream OBS MKV `<trackindex>` values `> 6` (`25` / `31` collapse to `[0]`).
-> - Resolve's native `.otio` importer preserves **`5.1` (`[1,2,3,4,5,6]`)**, **per-stream OBS channels (`25` & `31`)**, **clip linking (`Link Group ID`)**, and **track enable states (`V1/V2=True`, `V3=False`)** in one click via `File -> Import -> Timeline...`.
+> - Resolve's native `.otio` importer preserves **`5.1` (`[1,2,3,4,5,6]`)**, **the project’s verified dialogue mapping**, **clip linking (`Link Group ID`)**, and **track enable states (`V1/V2=True`, `V5=False`)** in one click via `File -> Import -> Timeline...`.
 
 #### 1. Compile Primary DaVinci Resolve `.otio` (`<proj_dir>/04_Timelines/B-Roll/<stem>_broll.otio`)
 - **Timeline Root**:
@@ -113,26 +121,21 @@ Generate the editorial B-roll plan (`03_Transcripts/broll_plan.json`) and 5-colu
   - `Clip.2` `"source_range"`: `start_time` at `src_in` frames, `duration` at `rec_dur` frames (`rate: 24.0`).
 - **Explicit Gaps & Linking**:
   - For checkerboard tracks (`V1`, `V2`, `A1`, `A2`), track a `cursor = 0` frame counter and insert a `"Gap.1"` (`duration = rec_in - cursor`) before any clip where `rec_in > cursor`, then update `cursor = rec_out`.
-  - Assign matching `"Link Group ID"` ints per B-roll cut (`1..M`) across `(V1/A1)` and `(V2/A2)`, and distinct IDs (`1000 + event_num`) across `(V3, A5, A6)` for every camera cut.
-- **Exact Track Order & Audio Channel Schema (Layout B)**:
-  1. `Video 1` (`"kind": "Video"`, `"enabled": true`): Odd B-Roll (`clip_idx` 1, 3, 5...).
-  2. `Video 2` (`"kind": "Video"`, `"enabled": true`): Even B-Roll (`clip_idx` 2, 4, 6...).
-  3. `Video 3` (`"kind": "Video"`, `"enabled": false`): Camera A-Roll (`events[]`), locked=`false`, disabled by default.
-  4. `Audio 1` (`"kind": "Audio"`, `"enabled": true`, `"Audio Type": "5.1"`*): Odd B-Roll (`"Channels": [{"Source Channel ID": c, "Source Track ID": 0} for c in range(6)]` for 5.1; adapt `[0, 1]` + `"Stereo"` or `[0]` + `"Mono"` if `ffprobe` shows 2ch/1ch).
-  5. `Audio 2` (`"kind": "Audio"`, `"enabled": true`, `"Audio Type": "5.1"`*): Even B-Roll (`"Channels"` matching `A1`). *(If B-roll sources mix 5.1 and Stereo, either set track `"Audio Type": "5.1"` mapping `[0,1]` cleanly or keep uniform source track formatting.)*
-  6. `Audio 3` (`"kind": "Audio"`, `"enabled": true`, `"Audio Type": "Mono"`, `"children": []`): Empty spacer.
-  7. `Audio 4` (`"kind": "Audio"`, `"enabled": true`, `"Audio Type": "Mono"`, `"children": []`): Empty spacer.
-  8. `Audio 5` (`"kind": "Audio"`, `"enabled": true`, `"Audio Type": "Mono"`): Camera A-Roll OBS Track 5 (`"Channels": [{"Source Channel ID": 0, "Source Track ID": 4}]` $\rightarrow$ Resolve Channel **`25`**).
-  9. `Audio 6` (`"kind": "Audio"`, `"enabled": true`, `"Audio Type": "Mono"`): Camera A-Roll OBS Track 6 (`"Channels": [{"Source Channel ID": 0, "Source Track ID": 5}]` $\rightarrow$ Resolve Channel **`31`**).
+  - Assign matching `"Link Group ID"` ints per B-roll cut (`1..M`) across `(V1/A1)` and `(V2/A2)`, and distinct IDs (`1000 + event_num`) across `(V5, A5, A6)` for every camera cut.
+- **Track order and channel schema**:
+  1. Video 1 and Video 2 contain alternating footage clips. Video 3 contains optional slides. Keep Video 4 empty and place the linked camera edit on Video 5, disabled by default.
+  2. Audio 1 and Audio 2 carry the original audio of the matching video clips, linked and enabled at 0 dB unless the user requests different mixing. Encode the probed source stream and channels with the corresponding 5.1, stereo or mono layout.
+  3. Audio 3 can contain linked silent audio from slide assets. Keep Audio 4 empty. Audio 5 and optional Audio 6 carry the verified centered project inputs linked to Video 5.
+
 
 #### 2. Compile Companion FCP7 `xmeml version="5"` `.xml` (`<proj_dir>/04_Timelines/B-Roll/<stem>_broll.xml`)
 - Encode all `pathurl` paths as RFC-compliant `file://localhost/F:/...` URIs with drive colon unescaped and spaces/special characters URL-encoded.
-- Declare `<channelcount>36</channelcount>` on 6×5.1 OBS MKVs (`ntsc="TRUE"`), and exact `ep_channels` on `24.000` MP4s (`ntsc="FALSE"`).
-- **Bottom-of-Track Rule**: Always append `<enabled>TRUE|FALSE</enabled>` and `<locked>FALSE</locked>` at the **END** of every `<track>` (after all `<clipitem>` elements) so Resolve respects `V1/V2=TRUE` and `V3=FALSE`.
-- Emit `<sourcetrack><trackindex>25</trackindex></sourcetrack>` on `A5` and `<trackindex>31</trackindex>` on `A6`, linked `1:1` with `V3`. *(State explicitly in your final handoff that Resolve flattens `.xml` audio tracks, whereas `.otio` preserves true `5.1` + `Ch 25`/`31`.)*
+- Declare each file's probed channel count and set the NTSC flag from its source rate.
+- **Bottom-of-Track Rule**: Always append `<enabled>TRUE|FALSE</enabled>` and `<locked>FALSE</locked>` at the **END** of every `<track>` (after all `<clipitem>` elements) so Resolve respects `V1/V2=TRUE` and `V5=FALSE`.
+- Encode the project’s selected physical audio channels in `<sourcetrack>` and link the dialogue clips to V5. Use the OTIO for Resolve audio routing.
 
 #### 3. Assemble Directly into the Studio `.drt` Template Timeline (Shared Resolve Prompt Delegation)
-When assembling or refreshing this plan directly inside DaVinci Resolve Studio (creating a new project from `1. Assembly 24p HDR.drt`, configuring Deliver `TargetDir`, importing & mapping multi-stream B-roll/OBS audio without commentary spill, placing checkerboard `V1`/`V2` + `A1`/`A2` under disabled `V5`, applying `00:00:00:00` markers, and verifying/saving), follow **`DaVinci Resolve/DVR_Timeline_Assembly_From_Plan.md` — Mode 1 (Full `100%` Checkerboard B-Roll)**.
+Export and validate the OTIO before applying the plan in [Mode 1 of the Resolve assembly workflow](../DaVinci%20Resolve/DVR_Timeline_Assembly_From_Plan.md#full-checkerboard-resolve-delivery). Deliver the saved `-top` reference and `-bot` checkerboard pair. Keep the approved monologue and alternating cue boundaries. Subdivide the linked B-roll pairs where verified source shots change. Read back both saved timelines and compare the source and record ranges, track states, links, audio mapping, and final frame to the plan and the approved assembly.
 
 ---
 
@@ -143,12 +146,12 @@ Run an automated Python verification script before finishing:
 2. **XML & OTIO Continuity Audit**:
    - Every `target_url` / decoded `file://localhost/` URI exists on disk.
    - Interleaved `V1` + `V2` and `A1` + `A2` cover `[0, total_edited_frames]` with **zero gaps and zero overlaps** (`s == cursor`, `(out - in) == (end - start)`).
-   - OTIO metadata asserts `Video 1/2 enabled=True`, `Video 3 enabled=False`, `Audio 1/2 Audio Type="5.1"` (`[0..5]`), `Audio 5 Source Track ID=4`, `Audio 6 Source Track ID=5`.
+   - Verify V1/V2 footage coverage independently of V3 slides, V5 disabled, original channel layouts and links on A1/A2, and selected centered vocal mappings on A5/A6.
 3. **Optional Live Non-Destructive Resolve Check** *(if DaVinci Resolve Scripting API is reachable and user permits verification without leaving artifacts)*:
    - Capture existing Media Pool clip UIDs (`all_clip_ids`) and `orig_tl = proj.GetCurrentTimeline()`.
-   - Import `<stem>_broll.otio` into a temporary bin (`TEMP_VERIFY_BIN`) and temp timeline (`TEMP_VERIFY_OTIO`), assert `GetIsTrackEnabled`, `GetTrackSubType`, and `GetSourceAudioChannelMapping()` return `5.1 [1..6]` on `A1`/`A2`, `[25]` on `A5`, and `[31]` on `A6`, then **immediately delete** the temp timeline, newly imported clips, and temp bin in a `finally:` block—restoring `orig_tl` untouched.
+   - Import into a temporary timeline and compare link IDs, track states and audio mappings against the validated plan. Remove only temporary artifacts and restore the active timeline after the check.
 
 Finish with concise **DaVinci Resolve Import Instructions**:
 1. Set Project Settings $\rightarrow$ Master Settings to **`1920x1080` / `24` fps**.
 2. **File $\rightarrow$ Import $\rightarrow$ Timeline...** (`Ctrl+Shift+I`) $\rightarrow$ pick **`04_Timelines/B-Roll/<stem>_broll.otio`** with *"Automatically import source clips into media pool"* checked.
-3. Right-click **`A5`** (`Ch 25`) / **`A6`** (`Ch 31`) vocals $\rightarrow$ **Normalize Audio Levels...** (`-14 LUFS` or `-3 dBFS`), then balance `A1`/`A2` `5.1` B-roll tracks in Fairlight or toggle `V3` on for camera cut-ins.
+3. Check the project’s selected vocal channels and B-roll audio in Fairlight. Use V3 for slides and V5 for presenter cut-ins.

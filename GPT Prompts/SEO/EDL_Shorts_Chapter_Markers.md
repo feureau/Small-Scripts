@@ -4,6 +4,12 @@ I have an edited talking-head / video-essay timeline in a project folder (`<proj
 
 ---
 
+### REQUEST ROUTING
+
+Use timeline mode below for a target edit with cut data. Use finished-render mode when the user points to a finished video or its render folder.
+
+**Finished-render mode:** Follow [EDL_Shorts_3min_Chapter_Markers.md](./EDL_Shorts_3min_Chapter_Markers.md) for source selection, render clock, spoken boundary verification, one-frame marker format, and importer checks. Use the standard short-format segmentation guidance below (roughly 45–75 seconds, with shorter standalone beats when they work) and save `<exact-render-stem>-shorts.edl` beside the render unless another destination is requested. Use render-relative pauses for boundaries. Continue with the timeline phases below only for timeline mode.
+
 ### QUICK CLARIFICATION CHECK (Ask Only If Ambiguous)
 
 Confirm or default cleanly to:

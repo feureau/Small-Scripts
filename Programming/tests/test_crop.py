@@ -432,6 +432,54 @@ class CropRedoTests(unittest.TestCase):
             self.assertGreater(g3, 200)
             self.assertGreater(b3, 200)
 
+    def test_remove_existing_borders_ignores_asymmetric_vignettes_and_strips_real_borders(
+        self,
+    ):
+        # 1. Single-side dark margin: unchanged + end-to-end preserves dark left strip
+        single = Image.new("RGB", (200, 120), (5, 5, 5))
+        single.paste(Image.new("RGB", (150, 120), (0, 255, 255)), (50, 0))
+        self.assertEqual(crop.remove_existing_borders(single).size, (200, 120))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "vignette.png"
+            single.save(src, format="PNG")
+            res = run_crop(root, "-D", "200", "120", "-b", "red:10", "-w", "1")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            with Image.open(root / "vignette_200x120.jpg") as out_im:
+                r_border, g_border, b_border = out_im.getpixel((0, 0))
+                r_dark, g_dark, b_dark = out_im.getpixel((30, 60))
+                r_cyan, g_cyan, b_cyan = out_im.getpixel((100, 60))
+            self.assertGreater(r_border, 200)
+            self.assertLess(g_border, 50)
+            self.assertLess(b_border, 50)
+            self.assertLess(r_dark, 30)
+            self.assertLess(g_dark, 30)
+            self.assertLess(b_dark, 30)
+            self.assertLess(r_cyan, 50)
+            self.assertGreater(g_cyan, 200)
+            self.assertGreater(b_cyan, 200)
+
+        # 2. Asymmetric dark edges (50px left, 2px right): unchanged
+        asym = Image.new("RGB", (200, 120), (5, 5, 5))
+        asym.paste(Image.new("RGB", (148, 120), (0, 255, 255)), (50, 0))
+        self.assertEqual(crop.remove_existing_borders(asym).size, (200, 120))
+
+        # 3. Full 4-sided frame (30px L/R, 16px T/B): crops to (140, 88)
+        framed = Image.new("RGB", (200, 120), (255, 0, 0))
+        framed.paste(Image.new("RGB", (140, 88), (0, 255, 255)), (30, 16))
+        self.assertEqual(crop.remove_existing_borders(framed).size, (140, 88))
+
+        # 4. Letterbox (24px T/B) with 40px dark left vignette: strips T/B only -> (200, 112)
+        letterbox = Image.new("RGB", (200, 160), (0, 0, 0))
+        letterbox.paste(Image.new("RGB", (160, 112), (0, 255, 255)), (40, 24))
+        self.assertEqual(crop.remove_existing_borders(letterbox).size, (200, 112))
+
+        # 5. Pillarbox (32px L/R): strips L/R only -> (136, 120)
+        pillarbox = Image.new("RGB", (200, 120), (0, 0, 0))
+        pillarbox.paste(Image.new("RGB", (136, 120), (0, 255, 255)), (32, 0))
+        self.assertEqual(crop.remove_existing_borders(pillarbox).size, (136, 120))
+
 
 if __name__ == "__main__":
     unittest.main()

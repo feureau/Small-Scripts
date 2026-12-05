@@ -23952,6 +23952,9 @@
             "hibernate_when_done": false,
             "render_by_chapters": false,
             "split_subtitles_by_chapter": false,
+            "split_json_by_chapter": false,
+            "chapter_json_suffix": "-shorts",
+            "chapter_metadata_json_path": "",
             "orientation": "original",
             "aspect_mode": "crop",
             "aspect_blur": false,
@@ -24034,6 +24037,7 @@
             "hybrid_composite_offset_y": "0.0",
             "hybrid_composite_offset_units": "frac",
             "hybrid_layout": "auto",
+            "hybrid_swap_sources": false,
             "hybrid_top_suffix": "-top",
             "hybrid_bot_suffix": "-bot",
             "subtitle_font": "Futura",
@@ -24087,8 +24091,11 @@
             "output_to_subfolders": false,
             "group_by_resolution": true,
             "output_subfolder_by_subtitle": false,
+            "group_by_edl_suffix": false,
             "group_by_preset": false,
             "group_by_video": false,
+            "group_by_dr": true,
+            "group_by_language": true,
             "subfolder_override": "",
             "use_sharpening": false,
             "ffmpeg_denoise_vulkan": false,
@@ -24197,26 +24204,25 @@
             "truehdr_contrast": "100",
             "truehdr_saturation": "100",
             "truehdr_middlegray": "44",
-            "nvenc_intermediate_all_i": true,
-            "split_json_by_chapter": false,
-            "chapter_json_suffix": "-shorts"
+            "nvenc_intermediate_all_i": true
         },
         "triggers": {
-            "video_trigger": "Never",
-            "on_no_sub": false,
-            "on_clean_copy_if_subs": false,
+            "video_trigger": "Always (Clean/Backup)",
+            "on_no_sub": true,
+            "on_clean_copy_if_subs": true,
             "on_scan_subs": false,
             "auto_detect_subs": false,
             "suffix_filter": null,
             "suffix_mode": "all",
             "exclude_suffix_filter": null,
+            "video_exclude_suffix": "-top, -bot",
+            "duo_top_suffix": null,
+            "duo_bot_suffix": null,
             "source_hdr_filter": "any",
             "source_orientation_filter": "any",
             "duo_bot_orientation_filter": "any",
             "require_chapters": false,
-            "video_exclude_suffix": "-top, -bot",
-            "duo_top_suffix": null,
-            "duo_bot_suffix": null
+            "edl_suffix_filter": ""
         }
     },
     "Original 720p - SDR": {
@@ -25591,7 +25597,7 @@
             "hybrid_swap_sources": false,
             "hybrid_top_suffix": "-top",
             "hybrid_bot_suffix": "-bot",
-            "subtitle_font": "FZCuSong-B09S",
+            "subtitle_font": "Futura",
             "language_font_overrides": {
                 "-zh": "FZCuSong-B09S",
                 "-cn": "FZCuSong-B09S",
@@ -30692,6 +30698,7 @@
             "output_to_subfolders": false,
             "group_by_resolution": true,
             "output_subfolder_by_subtitle": false,
+            "group_by_edl_suffix": false,
             "group_by_preset": false,
             "group_by_video": false,
             "group_by_dr": true,
@@ -30821,7 +30828,8 @@
             "source_hdr_filter": "any",
             "source_orientation_filter": "any",
             "duo_bot_orientation_filter": "any",
-            "require_chapters": false
+            "require_chapters": false,
+            "edl_suffix_filter": "-shorts,-shorts-3min"
         }
     },
     "Vertical Hybrid Duo Seam Hardsub HD - Chapter Split - SDR": {
@@ -31011,6 +31019,7 @@
             "output_to_subfolders": false,
             "group_by_resolution": true,
             "output_subfolder_by_subtitle": false,
+            "group_by_edl_suffix": true,
             "group_by_preset": false,
             "group_by_video": false,
             "group_by_dr": true,
@@ -31140,7 +31149,8 @@
             "source_hdr_filter": "any",
             "source_orientation_filter": "any",
             "duo_bot_orientation_filter": "any",
-            "require_chapters": false
+            "require_chapters": false,
+            "edl_suffix_filter": "-shorts,-shorts-3min"
         }
     },
     "Hybrid Duo Horz adaptop oribot for 16by9 - HDR": {
@@ -33875,6 +33885,7 @@
             "output_to_subfolders": false,
             "group_by_resolution": true,
             "output_subfolder_by_subtitle": false,
+            "group_by_edl_suffix": false,
             "group_by_preset": false,
             "group_by_video": false,
             "group_by_dr": true,
@@ -34004,7 +34015,8 @@
             "source_hdr_filter": "any",
             "source_orientation_filter": "any",
             "duo_bot_orientation_filter": "any",
-            "require_chapters": false
+            "require_chapters": false,
+            "edl_suffix_filter": ""
         }
     },
     "Hybrid Duo Horz half and half for 16by9 Subtitle - HDR": {
@@ -34143,7 +34155,7 @@
             "hybrid_swap_sources": false,
             "hybrid_top_suffix": "-top",
             "hybrid_bot_suffix": "-bot",
-            "subtitle_font": "FZCuSong-B09S",
+            "subtitle_font": "Futura",
             "language_font_overrides": {
                 "-zh": "FZCuSong-B09S",
                 "-cn": "FZCuSong-B09S",
@@ -34154,7 +34166,7 @@
             "subtitle_font_size": "48",
             "subtitle_spacing": "0",
             "subtitle_line_spacing": "0",
-            "subtitle_alignment": "seam",
+            "subtitle_alignment": "bottom",
             "subtitle_pipeline": "gpu_cuda",
             "subtitle_check_font_compatibility": true,
             "subtitle_bold": true,
@@ -34473,7 +34485,7 @@
             "subtitle_font_size": "48",
             "subtitle_spacing": "0",
             "subtitle_line_spacing": "0",
-            "subtitle_alignment": "seam",
+            "subtitle_alignment": "bottom",
             "subtitle_pipeline": "gpu_cuda",
             "subtitle_check_font_compatibility": true,
             "subtitle_bold": true,
@@ -34513,6 +34525,7 @@
             "output_to_subfolders": false,
             "group_by_resolution": true,
             "output_subfolder_by_subtitle": false,
+            "group_by_edl_suffix": false,
             "group_by_preset": false,
             "group_by_video": false,
             "group_by_dr": true,
@@ -34642,7 +34655,8 @@
             "source_hdr_filter": "any",
             "source_orientation_filter": "any",
             "duo_bot_orientation_filter": "any",
-            "require_chapters": false
+            "require_chapters": false,
+            "edl_suffix_filter": ""
         }
     },
     "Hybrid Duo Horz half and half for 16by9 - 4K HDR": {
@@ -35151,6 +35165,7 @@
             "output_to_subfolders": false,
             "group_by_resolution": true,
             "output_subfolder_by_subtitle": false,
+            "group_by_edl_suffix": false,
             "group_by_preset": false,
             "group_by_video": false,
             "group_by_dr": true,
@@ -35269,9 +35284,9 @@
             "video_trigger": "Never",
             "on_no_sub": false,
             "on_clean_copy_if_subs": false,
-            "on_scan_subs": false,
+            "on_scan_subs": true,
             "auto_detect_subs": false,
-            "suffix_filter": "-en, -id",
+            "suffix_filter": "-en",
             "suffix_mode": "include",
             "exclude_suffix_filter": null,
             "video_exclude_suffix": null,
@@ -35280,7 +35295,8 @@
             "source_hdr_filter": "any",
             "source_orientation_filter": "any",
             "duo_bot_orientation_filter": "any",
-            "require_chapters": false
+            "require_chapters": false,
+            "edl_suffix_filter": ""
         }
     },
     "Vertical Hybrid Duo Seam Hardsub HD - SDR": {

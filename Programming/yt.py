@@ -282,6 +282,11 @@ VIDEO_PATTERNS = ["*.mp4", "*.mkv", "*.avi", "*.mov", "*.wmv"]
 SUBTITLE_PATTERNS = ["*.srt", "*.sbv", "*.vtt", "*.scc", "*.ttml"]
 METADATA_EXTENSIONS = {".json"}
 THUMBNAIL_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+DEFAULT_MOVE_SUBFOLDER = "moved"
+VIDEO_EXTENSIONS = {p.replace("*", "").lower() for p in VIDEO_PATTERNS}
+SUBTITLE_EXTENSIONS = {p.replace("*", "").lower() for p in SUBTITLE_PATTERNS}
+ASSOCIATED_SIDECAR_EXTENSIONS = set(THUMBNAIL_EXTENSIONS) | set(METADATA_EXTENSIONS) | SUBTITLE_EXTENSIONS | {".txt", ".description"}
+PROTECTED_SHARED_FILENAMES = {"main.json", TOKEN_FILE.casefold(), "client_secrets.json", LOG_FILE.casefold()}
 YOUTUBE_THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024
 YOUTUBE_TAGS_MAX_LENGTH = 500
 YOUTUBE_TAGS_MAX_COUNT = 15
@@ -769,6 +774,192 @@ def move_uploaded_files(video_entry, batch_id, upload_success=True):
     return moved_files
 
 
+def _path_dedup_key(path: Path | str) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def resolve_move_destination(raw_input: str, base_dir: Path | str) -> Path:
+    """Resolve user destination input as either a subfolder of base_dir or an absolute directory."""
+    text = (raw_input or "").strip()
+    if not text:
+        raise ValueError("Destination folder cannot be empty.")
+    candidate = Path(text)
+    return candidate if candidate.is_absolute() else Path(base_dir) / candidate
+
+
+def _belongs_to_other_video(
+    cand: Path,
+    base_stems: list[str],
+    base_stem_set: set[str],
+    other_video_stems: list[str],
+    other_video_stem_set: set[str],
+) -> bool:
+    cand_stem_cf = cand.stem.casefold()
+    cand_stripped_cf = strip_sidecar_suffix(cand.stem).casefold()
+    if cand_stripped_cf in base_stem_set:
+        return False
+    if cand_stripped_cf in other_video_stem_set:
+        return True
+    best_own_len = max(
+        (len(s) for s in base_stems if cand_stem_cf.startswith(tuple(s.casefold() + sep for sep in ("-", "_", ".", " ")))),
+        default=0,
+    )
+    return any(
+        len(other_stem) > best_own_len
+        and cand_stem_cf.startswith(tuple(other_stem.casefold() + sep for sep in ("-", "_", ".", " ")))
+        for other_stem in other_video_stems
+    )
+
+
+def collect_associated_files(video_entry, *, all_video_paths=None) -> list[Path]:
+    """Collect a VideoEntry's video file together with all matching per-video sidecar files."""
+    video_path = Path(video_entry.filepath)
+    result: list[Path] = []
+    seen: set[str] = set()
+
+    def add_if_file(path_like) -> None:
+        if not path_like:
+            return
+        candidate = Path(path_like)
+        if not candidate.is_file():
+            return
+        key = _path_dedup_key(candidate)
+        if key not in seen:
+            seen.add(key)
+            result.append(candidate)
+
+    add_if_file(video_path)
+
+    desc_path = getattr(video_entry, "description_file_path", None)
+    if desc_path and Path(desc_path).name.casefold() not in PROTECTED_SHARED_FILENAMES:
+        add_if_file(desc_path)
+
+    parent = video_path.parent
+    raw_stems = [video_path.stem]
+    if desc_path:
+        raw_stems.append(Path(desc_path).stem)
+    base_stems = _expand_lookup_stems(raw_stems)
+    base_stem_set = {s.casefold() for s in base_stems}
+
+    other_video_stems: list[str] = []
+    other_video_stem_set: set[str] = set()
+    if parent.is_dir():
+        video_key = _path_dedup_key(video_path)
+        parent_key = _path_dedup_key(parent)
+        other_raw_stems: list[str] = []
+        for f in parent.iterdir():
+            if f.is_file() and f.suffix.lower() in VIDEO_EXTENSIONS and _path_dedup_key(f) != video_key:
+                other_raw_stems.append(f.stem)
+        for vp in all_video_paths or []:
+            vp_path = Path(vp)
+            if _path_dedup_key(vp_path.parent) == parent_key and _path_dedup_key(vp_path) != video_key:
+                other_raw_stems.append(vp_path.stem)
+        other_video_stems = [s for s in _expand_lookup_stems(other_raw_stems) if s.casefold() not in base_stem_set]
+        other_video_stem_set = {s.casefold() for s in other_video_stems}
+
+    for tracked in (
+        getattr(video_entry, "subtitle_path", None),
+        getattr(video_entry, "thumbnail_path", None),
+        *(getattr(video_entry, "thumbnail_choices", None) or []),
+    ):
+        if not tracked:
+            continue
+        tracked_path = Path(tracked)
+        if _belongs_to_other_video(tracked_path, base_stems, base_stem_set, other_video_stems, other_video_stem_set):
+            continue
+        add_if_file(tracked_path)
+
+    if parent.is_dir():
+        extra_sidecars: list[Path] = []
+        for cand in sorted(parent.iterdir(), key=lambda f: f.name.casefold()):
+            if not cand.is_file():
+                continue
+            key = _path_dedup_key(cand)
+            if key in seen:
+                continue
+            if cand.name.casefold() in PROTECTED_SHARED_FILENAMES:
+                continue
+            ext = cand.suffix.lower()
+            if ext in VIDEO_EXTENSIONS or ext not in ASSOCIATED_SIDECAR_EXTENSIONS:
+                continue
+
+            cand_stem_cf = cand.stem.casefold()
+            cand_stripped_cf = strip_sidecar_suffix(cand.stem).casefold()
+            if cand_stripped_cf in base_stem_set:
+                extra_sidecars.append(cand)
+                continue
+
+            cand_hash = extract_trailing_hash8(cand.stem)
+            matched = False
+            for stem in base_stems:
+                stem_cf = stem.casefold()
+                prefixes = tuple(stem_cf + sep for sep in ("-", "_", ".", " "))
+                if not cand_stem_cf.startswith(prefixes):
+                    continue
+                stem_hash = extract_trailing_hash8(stem)
+                if cand_hash and stem_hash and cand_hash != stem_hash:
+                    continue
+                if _belongs_to_other_video(cand, base_stems, base_stem_set, other_video_stems, other_video_stem_set):
+                    continue
+                matched = True
+                break
+            if matched:
+                extra_sidecars.append(cand)
+
+        for extra in extra_sidecars:
+            add_if_file(extra)
+
+    return result
+
+
+def move_entries_to_folder(entries, destination_dir: Path | str, *, all_video_paths=None) -> dict:
+    """Move selected VideoEntry videos and all associated files flat into destination_dir."""
+    entry_list = list(entries or [])
+    dest_dir = Path(destination_dir)
+    dest_resolved = dest_dir.resolve(strict=False)
+    for entry in entry_list:
+        if Path(entry.filepath).parent.resolve(strict=False) == dest_resolved:
+            raise ValueError("Destination folder must be different from the source folder.")
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    already_moved: set[str] = set()
+    moved_entries = []
+    failed_entries = []
+    moved_files = 0
+    failed_files: list[Path] = []
+
+    for entry in entry_list:
+        video_path = Path(entry.filepath)
+        video_key = _path_dedup_key(video_path)
+        files = collect_associated_files(entry, all_video_paths=all_video_paths)
+        video_ok = False
+        for src in files:
+            key = _path_dedup_key(src)
+            if key in already_moved:
+                if key == video_key:
+                    video_ok = True
+                continue
+            if safe_move_file(src, dest_dir / src.name):
+                already_moved.add(key)
+                moved_files += 1
+                if key == video_key:
+                    video_ok = True
+            else:
+                failed_files.append(src)
+        if video_ok:
+            moved_entries.append(entry)
+        else:
+            failed_entries.append(entry)
+
+    return {
+        "destination": dest_dir,
+        "moved_entries": moved_entries,
+        "failed_entries": failed_entries,
+        "moved_files": moved_files,
+        "failed_files": failed_files,
+    }
+
+
 def _expand_lookup_stems(stems) -> list[str]:
     expanded = []
     seen = set()
@@ -1103,6 +1294,7 @@ def estimate_batch_quota(
         + thumbnail_uploads * QUOTA_COST_THUMBNAIL_SET
     )
     shared_units = write_shared_units + poll_units
+    total_units = shared_units + upload_calls
     exceeds_shared = shared_units > QUOTA_DAILY_SHARED_LIMIT
     exceeds_uploads = upload_calls > QUOTA_DAILY_UPLOAD_LIMIT
 
@@ -1123,28 +1315,31 @@ def estimate_batch_quota(
     if poll_units:
         parts.append(f"~{poll_units:,} poll")
 
+    tilde = "~" if poll_units else ""
     if count == 0:
-        label_text = f"Est. Quota: 0 / {QUOTA_DAILY_SHARED_LIMIT:,} shared units (load or select videos)"
+        label_text = f"Est. Quota: Total 0 units [0 / {QUOTA_DAILY_SHARED_LIMIT:,} shared units] (load or select videos)"
     else:
         breakdown = f" ({', '.join(parts)})" if parts else ""
-        upload_part = f" + {upload_calls} / {QUOTA_DAILY_UPLOAD_LIMIT} uploads" if mode == "upload" else ""
+        shared_part = f"{tilde}{shared_units:,} / {QUOTA_DAILY_SHARED_LIMIT:,} shared units{breakdown}"
+        bucket_detail = (
+            f"{upload_calls} / {QUOTA_DAILY_UPLOAD_LIMIT} upload units + {shared_part}"
+            if mode == "upload"
+            else shared_part
+        )
         dry_tag = " [Dry Run: 0 spent]" if dry_run else ""
         warn_tag = " — OVER DAILY LIMIT" if (exceeds_shared or exceeds_uploads) else ""
-        tilde = "~" if poll_units else ""
-        label_text = (
-            f"Est. Quota ({scope}): {tilde}{shared_units:,} / {QUOTA_DAILY_SHARED_LIMIT:,} shared units"
-            f"{breakdown}{upload_part}{warn_tag}{dry_tag}"
-        )
+        label_text = f"Est. Quota ({scope}): Total {tilde}{total_units:,} units [{bucket_detail}]{warn_tag}{dry_tag}"
 
     warning_lines = [
         f"Estimated API usage for {scope} exceeds the default daily YouTube Data API quota:",
         "",
+        f"• Total estimated: {tilde}{total_units:,} units",
         f"• Shared daily pool: {shared_units:,} / {QUOTA_DAILY_SHARED_LIMIT:,} units",
     ]
     if parts:
         warning_lines.append(f"  Breakdown: {', '.join(parts)}")
     if mode == "upload":
-        warning_lines.append(f"• Daily upload bucket: {upload_calls} / {QUOTA_DAILY_UPLOAD_LIMIT} videos.insert calls")
+        warning_lines.append(f"• Daily upload bucket: {upload_calls} / {QUOTA_DAILY_UPLOAD_LIMIT} upload units (1 per videos.insert)")
     warning_lines.extend(["", "Continue anyway?"])
 
     return {
@@ -1158,6 +1353,7 @@ def estimate_batch_quota(
         "poll_units": poll_units,
         "write_shared_units": write_shared_units,
         "shared_units": shared_units,
+        "total_units": total_units,
         "upload_calls": upload_calls,
         "exceeds_shared": exceeds_shared,
         "exceeds_uploads": exceeds_uploads,
@@ -1178,6 +1374,50 @@ class UploadJobOptions:
     notify_subscribers: bool = False
     max_workers: int = 1
     pool_thumbnails: bool = False
+
+
+def parse_iso_to_utc(raw_iso: str) -> datetime:
+    """Parse an ISO-8601/RFC-3339 timestamp string into an aware UTC datetime."""
+    text = (raw_iso or "").strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def local_input_to_utc(local_str: str, fmt: str = "%Y-%m-%d %H:%M") -> datetime:
+    """Parse a local wall-clock timestamp string and convert it to aware UTC."""
+    naive = datetime.strptime((local_str or "").strip(), fmt)
+    return naive.astimezone(timezone.utc)
+
+
+def step_local_schedule_to_utc(
+    start_local_str: str,
+    count: int,
+    delta: timedelta,
+    fmt: str = "%Y-%m-%d %H:%M",
+) -> list[datetime]:
+    """Step a schedule in local wall-clock time and convert each slot to aware UTC."""
+    base_naive = datetime.strptime((start_local_str or "").strip(), fmt)
+    return [(base_naive + i * delta).astimezone(timezone.utc) for i in range(count)]
+
+
+def format_local_datetime(dt_or_iso, *, include_offset: bool = False) -> str:
+    """Format a datetime or ISO-8601 timestamp string in the user's local timezone."""
+    if isinstance(dt_or_iso, str):
+        local_dt = parse_iso_to_utc(dt_or_iso).astimezone()
+    else:
+        local_dt = dt_or_iso.astimezone()
+    return local_dt.strftime("%Y-%m-%d %H:%M %z" if include_offset else "%Y-%m-%d %H:%M")
+
+
+def format_utc_rfc3339(dt: datetime, *, milliseconds: bool = False) -> str:
+    """Format a datetime as a YouTube API UTC RFC-3339 string ending in 'Z'."""
+    utc_dt = dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    timespec = "milliseconds" if milliseconds else "seconds"
+    return utc_dt.isoformat(timespec=timespec).replace("+00:00", "Z")
 
 
 def calculate_default_start_time():
@@ -1229,7 +1469,11 @@ class MainApp:
         self.search_var = tk.StringVar(); self.search_var.trace_add("write", lambda *args: self.apply_filters())
         self.search_entry = ttk.Entry(list_controls, textvariable=self.search_var, width=20); self.search_entry.pack(side=tk.LEFT, padx=(0, 10))
         self.filter_menubutton = ttk.Menubutton(list_controls, text="Filter by...", state=tk.DISABLED); self.filter_menubutton.pack(side=tk.LEFT, padx=(0, 10)); self.filter_menu = tk.Menu(self.filter_menubutton, tearoff=0); self.filter_menubutton["menu"] = self.filter_menu; self.filter_vars = {k: tk.BooleanVar() for k in ["public", "not_public", "private", "not_private", "unlisted", "not_unlisted", "has_schedule", "no_schedule", "has_main_json", "no_main_json", "has_desc_file", "no_desc_file", "has_sub_file", "no_sub_file", "has_thumb_file", "no_thumb_file", "is_horizontal", "is_vertical"]}; self.filter_menu.add_checkbutton(label="Public", variable=self.filter_vars["public"], command=self.apply_filters); self.filter_menu.add_checkbutton(label="Not Public", variable=self.filter_vars["not_public"], command=self.apply_filters); self.filter_menu.add_separator(); self.filter_menu.add_checkbutton(label="Private", variable=self.filter_vars["private"], command=self.apply_filters); self.filter_menu.add_checkbutton(label="Not Private", variable=self.filter_vars["not_private"], command=self.apply_filters); self.filter_menu.add_separator(); self.filter_menu.add_checkbutton(label="Unlisted", variable=self.filter_vars["unlisted"], command=self.apply_filters); self.filter_menu.add_checkbutton(label="Not Unlisted", variable=self.filter_vars["not_unlisted"], command=self.apply_filters); self.filter_menu.add_separator(); self.filter_menu.add_checkbutton(label="Has Schedule", variable=self.filter_vars["has_schedule"], command=self.apply_filters); self.filter_menu.add_checkbutton(label="Not Scheduled", variable=self.filter_vars["no_schedule"], command=self.apply_filters); self.filter_menu.add_separator(); self.filter_menu.add_checkbutton(label="Has Main JSON Match", variable=self.filter_vars["has_main_json"], command=self.apply_filters); self.filter_menu.add_checkbutton(label="No Main JSON Match", variable=self.filter_vars["no_main_json"], command=self.apply_filters); self.filter_menu.add_separator(); self.filter_menu.add_checkbutton(label="Has Description File", variable=self.filter_vars["has_desc_file"], command=self.apply_filters); self.filter_menu.add_checkbutton(label="No Description File", variable=self.filter_vars["no_desc_file"], command=self.apply_filters); self.filter_menu.add_separator(); self.filter_menu.add_checkbutton(label="Has Subtitle File", variable=self.filter_vars["has_sub_file"], command=self.apply_filters); self.filter_menu.add_checkbutton(label="No Subtitle File", variable=self.filter_vars["no_sub_file"], command=self.apply_filters); self.filter_menu.add_separator(); self.filter_menu.add_checkbutton(label="Has Thumbnail File", variable=self.filter_vars["has_thumb_file"], command=self.apply_filters); self.filter_menu.add_checkbutton(label="No Thumbnail File", variable=self.filter_vars["no_thumb_file"], command=self.apply_filters); self.filter_menu.add_separator(); self.filter_menu.add_checkbutton(label="Horizontal Video", variable=self.filter_vars["is_horizontal"], command=self.apply_filters); self.filter_menu.add_checkbutton(label="Vertical Video", variable=self.filter_vars["is_vertical"], command=self.apply_filters); self.filter_menu.add_separator(); self.filter_menu.add_command(label="Clear All Filters", command=self.clear_filters)
-        ttk.Button(list_controls, text='Select All Visible', command=lambda: self.tree.selection_set(self.tree.get_children())).pack(side=tk.LEFT, padx=2); ttk.Button(list_controls, text='Select Main JSON', command=self.select_main_json_matches).pack(side=tk.LEFT, padx=2); ttk.Button(list_controls, text='Deselect All', command=lambda: self.tree.selection_remove(self.tree.selection())).pack(side=tk.LEFT, padx=2); ttk.Button(list_controls, text='Export Data', command=self.export_data).pack(side=tk.RIGHT, padx=2)
+        ttk.Button(list_controls, text='Select All Visible', command=lambda: self.tree.selection_set(self.tree.get_children())).pack(side=tk.LEFT, padx=2); ttk.Button(list_controls, text='Select Main JSON', command=self.select_main_json_matches).pack(side=tk.LEFT, padx=2); ttk.Button(list_controls, text='Deselect All', command=lambda: self.tree.selection_remove(self.tree.selection())).pack(side=tk.LEFT, padx=2)
+        self.move_selected_button = ttk.Button(list_controls, text='Move Selected...', command=self.move_selected_files_dialog, state=tk.DISABLED)
+        self.move_selected_button.pack(side=tk.LEFT, padx=2)
+        self._last_move_destination = DEFAULT_MOVE_SUBFOLDER
+        ttk.Button(list_controls, text='Export Data', command=self.export_data).pack(side=tk.RIGHT, padx=2)
 
         bottom_frame = ttk.Frame(frm); bottom_frame.pack(fill=tk.X, pady=5)
         sched = ttk.LabelFrame(bottom_frame, text='Scheduling & Visibility', padding=10); sched.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 5))
@@ -1318,7 +1562,7 @@ class MainApp:
         self.save_log_var = tk.BooleanVar(value=False)
         save_log_cb = ttk.Checkbutton(action_row, text="Save log on exit", variable=self.save_log_var)
         save_log_cb.pack(side=tk.LEFT)
-        self.quota_label = ttk.Label(action_frame, text="Est. Quota: 0 / 10,000 shared units (load or select videos)", anchor="w")
+        self.quota_label = ttk.Label(action_frame, text="Est. Quota: Total 0 units [0 / 10,000 shared units] (load or select videos)", anchor="w")
         self.quota_label.pack(fill=tk.X, pady=(6, 0))
 
         for var_name in (
@@ -1360,6 +1604,150 @@ class MainApp:
             logger.error(f"Failed to export data: {e}")
             messagebox.showerror("Export Failed", f"An error occurred while exporting data:\n{e}")
 
+    def _execute_move_selected(self, selected_entries, destination_dir: Path | str, *, all_video_paths=None) -> dict:
+        result = move_entries_to_folder(selected_entries, destination_dir, all_video_paths=all_video_paths)
+        moved_ids = {id(entry) for entry in result["moved_entries"]}
+        moved_keys = {_path_dedup_key(entry.filepath) for entry in result["moved_entries"]}
+        if moved_ids:
+            self.videos_to_process = [
+                item for item in self.videos_to_process
+                if id(item) not in moved_ids
+                and (not isinstance(item, VideoEntry) or _path_dedup_key(item.filepath) not in moved_keys)
+            ]
+            if hasattr(self, "_upload_plan"):
+                settings, slots = self._upload_plan
+                self._upload_plan = (settings, {e: s for e, s in slots.items() if id(e) not in moved_ids})
+
+        self.apply_filters()
+        self.on_video_select_display_info(None)
+        if hasattr(self, "process_button"):
+            self.process_button.config(state=tk.NORMAL if self.videos_to_process else tk.DISABLED)
+
+        moved_count = len(result["moved_entries"])
+        msg = f"Moved {moved_count} video(s) ({result['moved_files']} file(s) total) to '{result['destination']}'."
+        logger.info(msg)
+        self.update_status(msg)
+        if result["failed_files"]:
+            failed_names = "\n".join(p.name for p in result["failed_files"][:15])
+            if len(result["failed_files"]) > 15:
+                failed_names += f"\n... and {len(result['failed_files']) - 15} more"
+            logger.error("Some files failed to move (%d): %s", len(result["failed_files"]), failed_names)
+            messagebox.showwarning("Partial Move", f"Some files could not be moved:\n\n{failed_names}")
+        return result
+
+    def move_selected_files_dialog(self):
+        if self.app_mode != "upload" or getattr(self, "upload_running", False):
+            return
+        selected_iids = list(self.tree.selection())
+        if not selected_iids:
+            self.update_status("No videos selected to move.")
+            return
+        by_id = {ve.filepath: ve for ve in self.videos_to_process if isinstance(ve, VideoEntry)}
+        selected_entries = [by_id[iid] for iid in selected_iids if iid in by_id]
+        if not selected_entries:
+            self.update_status("No local video entries selected to move.")
+            return
+
+        all_video_paths = [Path(ve.filepath) for ve in self.videos_to_process if isinstance(ve, VideoEntry)]
+        plan = [(entry, collect_associated_files(entry, all_video_paths=all_video_paths)) for entry in selected_entries]
+        base_dir = Path(selected_entries[0].filepath).resolve().parent
+        unique_file_keys = {_path_dedup_key(f) for _, files in plan for f in files}
+        total_files = len(unique_file_keys)
+        total_sidecars = max(0, total_files - len(selected_entries))
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Move Selected Files")
+        dialog.transient(self.root)
+
+        outer = ttk.Frame(dialog, padding=10)
+        outer.pack(fill=tk.BOTH, expand=True)
+
+        ttk.Label(
+            outer,
+            text=f"Move {len(selected_entries)} selected video(s) and {total_sidecars} associated file(s) ({total_files} total file(s))",
+            font=("", 10, "bold"),
+        ).pack(anchor="w", pady=(0, 8))
+
+        dest_row = ttk.Frame(outer)
+        dest_row.pack(fill=tk.X, pady=(0, 4))
+        ttk.Label(dest_row, text="Destination:").pack(side=tk.LEFT, padx=(0, 6))
+        dest_var = tk.StringVar(value=getattr(self, "_last_move_destination", DEFAULT_MOVE_SUBFOLDER))
+        dest_entry = ttk.Entry(dest_row, textvariable=dest_var, width=48)
+        dest_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+
+        def browse_dest():
+            chosen = filedialog.askdirectory(parent=dialog, initialdir=str(base_dir), title="Select Destination Folder")
+            if chosen:
+                dest_var.set(chosen)
+
+        ttk.Button(dest_row, text="Browse...", command=browse_dest).pack(side=tk.LEFT)
+
+        resolved_label = ttk.Label(outer, text="", wraplength=680, justify=tk.LEFT)
+        resolved_label.pack(anchor="w", pady=(0, 8))
+
+        def refresh_target_preview(*_):
+            try:
+                resolved = resolve_move_destination(dest_var.get(), base_dir).resolve(strict=False)
+                if resolved == base_dir.resolve(strict=False):
+                    resolved_label.config(text=f"Target: {resolved} (same as current folder — choose a different folder)", foreground="#c62828")
+                elif resolved.exists():
+                    resolved_label.config(text=f"Target: {resolved} (existing folder)", foreground="")
+                else:
+                    resolved_label.config(text=f"Target: {resolved} (will be created)", foreground="")
+            except ValueError:
+                resolved_label.config(text="Enter a subfolder name or browse to a folder.", foreground="#c62828")
+
+        dest_var.trace_add("write", refresh_target_preview)
+        refresh_target_preview()
+
+        tree_frame = ttk.Frame(outer)
+        tree_frame.pack(fill=tk.BOTH, expand=True)
+        preview = ttk.Treeview(
+            tree_frame,
+            columns=("video", "associated", "count"),
+            show="headings",
+            height=min(10, max(4, len(plan))),
+        )
+        preview.heading("video", text="Video File")
+        preview.heading("associated", text="Associated Files")
+        preview.heading("count", text="Files")
+        preview.column("video", width=260, anchor="w")
+        preview.column("associated", width=360, anchor="w")
+        preview.column("count", width=55, anchor="center")
+        p_scroll = ttk.Scrollbar(tree_frame, orient="vertical", command=preview.yview)
+        preview.configure(yscrollcommand=p_scroll.set)
+        preview.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        p_scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        for entry, files in plan:
+            vname = Path(entry.filepath).name
+            sidecars = [f.name for f in files[1:]]
+            preview.insert("", tk.END, values=(vname, ", ".join(sidecars) if sidecars else "(none)", len(files)))
+
+        btn_row = ttk.Frame(outer)
+        btn_row.pack(fill=tk.X, pady=(10, 0))
+
+        def confirm_move():
+            try:
+                dest = resolve_move_destination(dest_var.get(), base_dir)
+                if dest.resolve(strict=False) == base_dir.resolve(strict=False):
+                    raise ValueError("Destination folder must be different from the current folder.")
+            except ValueError as exc:
+                messagebox.showerror("Invalid Destination", str(exc), parent=dialog)
+                return
+            self._last_move_destination = dest_var.get().strip()
+            dialog.destroy()
+            self._execute_move_selected(selected_entries, dest, all_video_paths=all_video_paths)
+
+        ttk.Button(btn_row, text="Move Files", command=confirm_move).pack(side=tk.RIGHT, padx=(6, 0))
+        ttk.Button(btn_row, text="Cancel", command=dialog.destroy).pack(side=tk.RIGHT)
+        dest_entry.focus_set()
+        dest_entry.select_range(0, tk.END)
+        dialog.bind("<Return>", lambda *_: confirm_move())
+        dialog.bind("<Escape>", lambda *_: dialog.destroy())
+        dialog.grab_set()
+        self.root.wait_window(dialog)
+
     def _read_interval_delta(self):
         try: hours = int(self.interval_hour_var.get()); mins = int(self.interval_minute_var.get())
         except ValueError: hours, mins = 2, 24
@@ -1383,7 +1771,7 @@ class MainApp:
             if not raw_time:
                 continue
             try:
-                dt = datetime.fromisoformat(raw_time.replace('Z', '+00:00'))
+                dt = parse_iso_to_utc(raw_time)
                 if latest_scheduled_dt is None or dt > latest_scheduled_dt:
                     latest_scheduled_dt = dt
             except ValueError:
@@ -1419,7 +1807,7 @@ class MainApp:
                     raw_time = vd.video_status.get('publishAt')
                     if raw_time:
                         try:
-                            dt = datetime.fromisoformat(raw_time.replace('Z', '+00:00'))
+                            dt = parse_iso_to_utc(raw_time)
                             if latest_scheduled_dt is None or dt > latest_scheduled_dt: latest_scheduled_dt = dt
                         except ValueError: pass
         if latest_scheduled_dt: new_start_time = latest_scheduled_dt.astimezone() + interval_delta; self.update_status(f"Found schedule. Setting start to {new_start_time.strftime('%Y-%m-%d %H:%M')}")
@@ -1431,7 +1819,7 @@ class MainApp:
         self.upload_thumbs_cb.configure(variable=thumbnail_option)
         self.tree.delete(*self.tree.get_children())
         if self.app_mode == "update":
-            self.filter_menubutton.config(state=tk.NORMAL); self.process_button.config(text="PROCESS SELECTED VIDEOS"); self.tree.heading('id_or_path', text='Video ID'); self.tree.heading('title', text='Title'); self.tree.heading('views', text='Views'); self.tree.column('views', width=60); self.tree.heading('likes', text='Likes'); self.tree.column('likes', width=60); self.tree.heading('comments', text='Comments'); self.tree.column('comments', width=70); self.tree.heading('desc_file', text='Description File'); self.tree.heading('sub_file', text='Subtitle File'); self.tree.heading('thumb_file', text='Thumbnail File'); self.tree.heading('status', text='Privacy'); self.tree.heading('publish_at', text='Publish At (UTC)'); self.tree.heading('upload_date', text='Upload Date (UTC)'); self.tree.column('upload_date', width=150); self.vis_cb.config(state=tk.NORMAL); self.rad_private.config(state=tk.NORMAL); self.rad_unlisted.config(state=tk.NORMAL); self.rad_public.config(state=tk.NORMAL)
+            self.filter_menubutton.config(state=tk.NORMAL); self.process_button.config(text="PROCESS SELECTED VIDEOS"); self.tree.heading('id_or_path', text='Video ID'); self.tree.heading('title', text='Title'); self.tree.heading('views', text='Views'); self.tree.column('views', width=60); self.tree.heading('likes', text='Likes'); self.tree.column('likes', width=60); self.tree.heading('comments', text='Comments'); self.tree.column('comments', width=70); self.tree.heading('desc_file', text='Description File'); self.tree.heading('sub_file', text='Subtitle File'); self.tree.heading('thumb_file', text='Thumbnail File'); self.tree.heading('status', text='Privacy'); self.tree.heading('publish_at', text='Publish At (Local)'); self.tree.heading('upload_date', text='Upload Date (Local)'); self.tree.column('upload_date', width=150); self.vis_cb.config(state=tk.NORMAL); self.rad_private.config(state=tk.NORMAL); self.rad_unlisted.config(state=tk.NORMAL); self.rad_public.config(state=tk.NORMAL)
             self.update_status("UPDATE MODE: Load existing videos or select from list.")
         elif self.app_mode == "upload":
             self.clear_filters(); self.filter_menubutton.config(state=tk.DISABLED); self.process_button.config(text="UPLOAD SELECTED FILES"); self.tree.heading('id_or_path', text='File Path'); self.tree.heading('title', text='Title'); self.tree.heading('views', text=''); self.tree.heading('likes', text=''); self.tree.heading('comments', text=''); self.tree.heading('desc_file', text='Description Source'); self.tree.heading('sub_file', text=''); self.tree.heading('thumb_file', text='Thumbnail Source'); self.tree.heading('status', text='Upload result'); self.tree.heading('publish_at', text='Video link'); self.tree.heading('upload_date', text='Subtitle Source'); self.tree.column('upload_date', width=120)
@@ -1496,6 +1884,9 @@ class MainApp:
                 and not getattr(self, 'upload_running', False)
             )
             self.pool_thumbnails_cb.config(state=tk.NORMAL if pool_enabled else tk.DISABLED)
+        if hasattr(self, 'move_selected_button'):
+            can_move = self.app_mode == "upload" and not getattr(self, 'upload_running', False)
+            self.move_selected_button.config(state=tk.NORMAL if can_move else tk.DISABLED)
         for attr in ('category_cb', 'metadata_lang_cb', 'audio_lang_cb'):
             if hasattr(self, attr):
                 getattr(self, attr).config(state=combo_state)
@@ -1511,6 +1902,9 @@ class MainApp:
                 and not getattr(self, 'upload_running', False)
             )
             self.pool_thumbnails_cb.config(state=tk.NORMAL if pool_enabled else tk.DISABLED)
+        if hasattr(self, 'move_selected_button'):
+            can_move = self.app_mode == "upload" and not getattr(self, 'upload_running', False)
+            self.move_selected_button.config(state=tk.NORMAL if can_move else tk.DISABLED)
         self.update_quota_estimate()
 
     def _get_quota_target_items(self):
@@ -1559,7 +1953,7 @@ class MainApp:
                 if value == "Not Scheduled" or not value:
                     return datetime.min
                 try:
-                    return datetime.strptime(value.replace(' UTC', ''), '%Y-%m-%d %H:%M')
+                    return datetime.strptime(value.strip()[:16], '%Y-%m-%d %H:%M')
                 except ValueError:
                     return datetime.min
 
@@ -1615,11 +2009,11 @@ class MainApp:
             for vd in videos_to_display:
                 publish_at, upload_date = vd.video_status.get('publishAt'), vd.upload_date
                 if publish_at:
-                    try: publish_at = datetime.fromisoformat(publish_at.replace('Z', '+00:00')).strftime('%Y-%m-%d %H:%M UTC')
+                    try: publish_at = format_local_datetime(publish_at)
                     except (ValueError, TypeError): pass
                 else: publish_at = "Not Scheduled"
                 if upload_date:
-                    try: upload_date = datetime.fromisoformat(upload_date.replace('Z', '+00:00')).strftime('%Y-%m-%d %H:%M UTC')
+                    try: upload_date = format_local_datetime(upload_date)
                     except (ValueError, TypeError): pass
                 self.tree.insert('', tk.END, values=(vd.video_id, vd.current_title, vd.view_count, vd.like_count, vd.comment_count, vd.description_filename, vd.subtitle_filename, vd.thumbnail_filename, vd.video_status.get('privacyStatus', 'N/A'), publish_at, upload_date), iid=vd.video_id)
         elif self.app_mode == "upload":
@@ -2214,14 +2608,15 @@ class MainApp:
         if cached_settings == settings and selected.issubset(cached_slots):
             slots = {entry: slot for entry, slot in cached_slots.items() if entry in selected}
         else:
+            delta = timedelta(hours=hours, minutes=minutes)
             try:
-                first = datetime.strptime(start, "%Y-%m-%d %H:%M").astimezone(timezone.utc)
+                local_input_to_utc(start)
             except ValueError as exc:
                 raise ValueError("Use YYYY-MM-DD HH:MM in local time.") from exc
             if order == "Random":
                 random.shuffle(entries)
-            delta = timedelta(hours=hours, minutes=minutes)
-            slots = {entry: first + index * delta for index, entry in enumerate(entries)}
+            utc_slots = step_local_schedule_to_utc(start, len(entries), delta)
+            slots = dict(zip(entries, utc_slots))
         now = datetime.now(timezone.utc)
         if any(slot <= now and not entry.scheduled_at for entry, slot in slots.items()):
             raise ValueError("Choose a future first publish time for the selected files.")
@@ -2249,7 +2644,7 @@ class MainApp:
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
         listing.pack(fill=tk.BOTH, expand=True)
         for entry, slot in slots.items():
-            listing.insert("", tk.END, values=(slot.astimezone().strftime("%Y-%m-%d %H:%M UTC%z"),
+            listing.insert("", tk.END, values=(format_local_datetime(slot, include_offset=True),
                                                 Path(entry.filepath).name))
         accepted = False
 
@@ -2362,7 +2757,7 @@ class MainApp:
                     return
             for entry in selected_videos:
                 slot = slots.get(entry)
-                entry.publishAt = slot.isoformat().replace("+00:00", "Z") if slot else None
+                entry.publishAt = format_utc_rfc3339(slot) if slot else None
             try:
                 max_workers = max(1, min(MAX_PARALLEL_UPLOADS, int(self.parallel_uploads_var.get())))
             except (ValueError, AttributeError):
@@ -2380,7 +2775,7 @@ class MainApp:
             self.upload_progress.configure(value=0)
             self.upload_progress.pack(fill=tk.X, before=self.process_button)
             self.update_status(f"Preparing file 1 of {len(selected_videos)} • {Path(selected_videos[0].filepath).name}")
-            for control in (self.load_for_upload_button, self.load_existing_button, self.select_cred_button, self.parallel_uploads_cb, self.pool_thumbnails_cb):
+            for control in (self.load_for_upload_button, self.load_existing_button, self.select_cred_button, self.parallel_uploads_cb, self.pool_thumbnails_cb, self.move_selected_button):
                 control.config(state=tk.DISABLED)
             threading.Thread(target=self.run_upload_processing, args=(job_options,), daemon=True).start()
 
@@ -2648,11 +3043,11 @@ def update_videos_on_youtube(service, processing_data):
     if not needs_video_update and not upload_thumbnails:
         logger.warning("No update actions enabled (Metadata, Schedule, Visibility, and Thumbnails are all unchecked).")
         return build_summary(0, 0, 0, 0, 0, [], [], [], note="No update actions enabled.")
-    start_dt, delta = None, None
+    scheduled_utc_slots = []
     if processing_data.get("update_schedule"):
         try:
-            start_dt = datetime.strptime(processing_data["start_time_str"], '%Y-%m-%d %H:%M').astimezone(timezone.utc)
             delta = timedelta(hours=processing_data["interval_hours"], minutes=processing_data["interval_mins"])
+            scheduled_utc_slots = step_local_schedule_to_utc(processing_data["start_time_str"], len(videos), delta)
         except ValueError:
             logger.error("Invalid date format.")
             return build_summary(0, 0, 0, 0, 0, [], [], [], note="Invalid date format.")
@@ -2736,14 +3131,14 @@ def update_videos_on_youtube(service, processing_data):
         status['privacyStatus'] = vd.video_status.get('privacyStatus', 'private')
         if processing_data["update_schedule"]:
             # YouTube API rejects scheduling for videos that are already public or if the time is in the past.
-            target_time = start_dt + i * delta
+            target_time = scheduled_utc_slots[i]
             current_privacy = vd.video_status.get('privacyStatus', '')
             if current_privacy == 'public':
                 logger.warning(f"Skipping schedule update for '{vd.original_title}' (already {current_privacy}).")
             elif target_time < datetime.now(timezone.utc):
-                logger.warning(f"Skipping schedule update for '{vd.original_title}' (calculated time {target_time.strftime('%Y-%m-%d %H:%M')} is in the past).")
+                logger.warning(f"Skipping schedule update for '{vd.original_title}' (calculated local time {format_local_datetime(target_time, include_offset=True)} is in the past).")
             else:
-                status['publishAt'] = target_time.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+                status['publishAt'] = format_utc_rfc3339(target_time, milliseconds=True)
                 status['privacyStatus'] = 'private'
         elif processing_data.get("remove_schedule"):
             status['privacyStatus'] = processing_data["visibility_to_set"] if processing_data["update_visibility"] else vd.video_status.get('privacyStatus', 'private')
@@ -2755,8 +3150,11 @@ def update_videos_on_youtube(service, processing_data):
         body['status'] = status; parts.append('status')
         
         if is_dry_run:
-            logger.info(f"DRY RUN ({i+1}/{len(videos)}): '{vd.original_title}' -> parts={','.join(parts)}, privacyStatus={status.get('privacyStatus')}, publishAt={status.get('publishAt')}")
+            publish_local = format_local_datetime(status['publishAt'], include_offset=True) if status.get('publishAt') else None
+            logger.info(f"DRY RUN ({i+1}/{len(videos)}): '{vd.original_title}' -> parts={','.join(parts)}, privacyStatus={status.get('privacyStatus')}, publishAt_local={publish_local}")
             item_parts = [f"DRY RUN: parts={','.join(parts)}, privacy={status.get('privacyStatus')}"]
+            if processing_data["update_schedule"] and publish_local:
+                item_parts.append(f"Scheduled {publish_local}")
             if upload_thumbnails:
                 if getattr(vd, 'thumbnail_file_path', None):
                     if upload_video_thumbnail(service, vd.video_id, vd.thumbnail_file_path, is_dry_run=True):
@@ -2786,8 +3184,13 @@ def update_videos_on_youtube(service, processing_data):
                 vd.current_tags = body['snippet'].get('tags', [])
                 vd.current_category_id = body['snippet']['categoryId']
             videos_updated += 1
-            logger.info(f"({i+1}/{len(videos)}) Updated '{display_title}' (parts={','.join(parts)}, privacy={status.get('privacyStatus')}).")
-            item_parts = [f"Updated ({','.join(parts)})"]
+            publish_local = format_local_datetime(status['publishAt'], include_offset=True) if (processing_data["update_schedule"] and status.get('publishAt')) else None
+            if publish_local:
+                logger.info(f"({i+1}/{len(videos)}) Updated '{display_title}' (parts={','.join(parts)}, privacy={status.get('privacyStatus')}, schedule={publish_local}).")
+                item_parts = [f"Updated ({','.join(parts)})", f"Scheduled {publish_local}"]
+            else:
+                logger.info(f"({i+1}/{len(videos)}) Updated '{display_title}' (parts={','.join(parts)}, privacy={status.get('privacyStatus')}).")
+                item_parts = [f"Updated ({','.join(parts)})"]
             item_ok = True
             if upload_thumbnails:
                 thumb_path = getattr(vd, 'thumbnail_file_path', None)
@@ -3372,7 +3775,7 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
             inline_schedule_missed = False
             if not e.uploaded_video_id and not e.scheduled_at and e.publishAt:
                 try:
-                    target = datetime.fromisoformat(e.publishAt.replace("Z", "+00:00"))
+                    target = parse_iso_to_utc(e.publishAt)
                 except ValueError as err:
                     raise ValueError(f"Invalid publishAt timestamp '{e.publishAt}': {err}") from err
                 if target > datetime.now(timezone.utc):
@@ -3385,11 +3788,12 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
             body = {'snippet': snippet, 'status': status_body}
             logger.debug("Prepared upload body for %s: %s", e.filepath, body)
             if dry_run:
+                planned_local = format_local_datetime(e.publishAt, include_offset=True) if e.publishAt else None
                 logger.info(
-                    "DRY RUN: file=%s | metadata=%s | thumbnail=%s | tags=%s | part=snippet,status | categoryId=%s | status=%s | planned_publish_at=%s | notifySubscribers=%s | skip_subtitles=%s | upload_thumbnails=%s | pool_thumbnails=%s",
+                    "DRY RUN: file=%s | metadata=%s | thumbnail=%s | tags=%s | part=snippet,status | categoryId=%s | status=%s | planned_publish_local=%s | notifySubscribers=%s | skip_subtitles=%s | upload_thumbnails=%s | pool_thumbnails=%s",
                     e.filepath, e.description_file_path or e.description_source,
                     getattr(e, 'thumbnail_path', None) or getattr(e, 'thumbnail_source', 'None'),
-                    snippet['tags'], snippet['categoryId'], body['status'], e.publishAt, bool(notify_subscribers), skip_subtitles, upload_thumbnails, pool_thumbnails,
+                    snippet['tags'], snippet['categoryId'], body['status'], planned_local, bool(notify_subscribers), skip_subtitles, upload_thumbnails, pool_thumbnails,
                 )
                 with state_lock:
                     planned_count += 1
@@ -3421,7 +3825,7 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
             show(e.upload_result, 100)
             outcomes = []
             if e.scheduled_at:
-                outcomes.append(f"Scheduled {e.scheduled_at.astimezone():%Y-%m-%d %H:%M %z}")
+                outcomes.append(f"Scheduled {format_local_datetime(e.scheduled_at, include_offset=True)}")
             elif inline_schedule_missed:
                 with state_lock:
                     schedule_failures += 1
@@ -3430,7 +3834,7 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
             elif e.publishAt:
                 show("Applying schedule", 100)
                 try:
-                    target = datetime.fromisoformat(e.publishAt.replace("Z", "+00:00"))
+                    target = parse_iso_to_utc(e.publishAt)
                     if target <= datetime.now(timezone.utc):
                         raise ValueError("Publish time passed before scheduling")
                     status = {**body["status"], "publishAt": e.publishAt}
@@ -3439,7 +3843,7 @@ def upload_new_videos(service, video_entries, skip_subtitles, move_files=False, 
                             "id": e.uploaded_video_id, "status": status,
                         }).execute()
                     e.scheduled_at = target
-                    outcomes.append(f"Scheduled {target.astimezone():%Y-%m-%d %H:%M %z}")
+                    outcomes.append(f"Scheduled {format_local_datetime(target, include_offset=True)}")
                 except Exception as error:
                     with state_lock:
                         schedule_failures += 1

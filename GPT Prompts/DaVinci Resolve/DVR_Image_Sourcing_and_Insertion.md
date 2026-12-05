@@ -105,12 +105,12 @@ Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V
 
 ---
 
-### PHASE 4: MANDATORY `SCALE_FIT` ANTI-CROP RULE, OPAQUE FULL-SCREEN MATTE & VISUAL QA
+### PHASE 4: PROJECT SETTINGS SCALING, OPAQUE FULL-SCREEN MATTE & VISUAL QA
 
-> **CRITICAL ANTI-CROP MANDATE (`Scaling = resolve.SCALE_FIT`) & ZERO SPEAKER BLEED**:
+> **PROJECT SETTINGS SCALING (`Scaling = resolve.SCALE_USE_PROJECT`) & ZERO SPEAKER BLEED**:
 > DaVinci Resolve projects often default to `timelineInputResMismatchBehavior = "scaleToCrop"`. Leaving a `V7` still at `"Scaling": 0` (`resolve.SCALE_USE_PROJECT`) crops off heads/edges before `ZoomX` is even applied!
-> You **MUST** set `item.SetProperty("Scaling", resolve.SCALE_FIT)` (`2` = `"Scale entire image to fit"`) and `Crop* = 0.0` on **every `V7` image**.
-> **Opaque Full-Screen Canvas Rule**: On Full-Screen `V7` cutaways (e.g., `16:9`, `2:1`, or vertical portraits on a `1440x1080` 4:3 timeline), leaving transparent margins under `SCALE_FIT` exposes the speaker's moving hands/arms/mic on `aroll_track` (`V5`/`V1`). Keep untouched downloads in `raw/<slug>.jpg` and stage Full-Screen `<slug>.jpg` pre-fitted onto an **opaque `tl_w x tl_h` obsidian matte canvas (`#04060A`)** (or subtle darkened blurred backdrop) so `SCALE_FIT` preserves 100% of the image while completely occluding `V5`/`V1`.
+> You **MUST** set `item.SetProperty("Scaling", resolve.SCALE_USE_PROJECT)` (`0` = `"Project Settings"`) and `Crop* = 0.0` on **every `V7` image**.
+> **Opaque Full-Screen Canvas Rule**: On Full-Screen `V7` cutaways (e.g., `16:9`, `2:1`, or vertical portraits on a `1440x1080` 4:3 timeline), leaving transparent margins under `SCALE_USE_PROJECT` exposes the speaker's moving hands/arms/mic on `aroll_track` (`V5`/`V1`). Keep untouched downloads in `raw/<slug>.jpg` and stage Full-Screen `<slug>.jpg` pre-fitted onto an **opaque `tl_w x tl_h` obsidian matte canvas (`#04060A`)** (or subtle darkened blurred backdrop) so `SCALE_USE_PROJECT` preserves 100% of the image while completely occluding `V5`/`V1`.
 
 1. **Dynamic Timeline Resolution Support (`1920x1080` 16:9 AND `1440x1080` 4:3)**:
    - Query active resolution dynamically:
@@ -124,23 +124,23 @@ Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V
 2. **Editorial Decision Framework: Full-Screen Cutaway vs. Optional Left-Side PiP Overlay**:
    - First, on **EVERY** `V7` clip, enforce uncropped baseline fitting:
      ```python
-     item.SetProperty("Scaling", resolve.SCALE_FIT)  # 2 = Scale entire image to fit (0% cropping!)
+     item.SetProperty("Scaling", resolve.SCALE_USE_PROJECT)  # 0 = Project Settings
      item.SetProperty("CropLeft", 0.0)
      item.SetProperty("CropRight", 0.0)
      item.SetProperty("CropTop", 0.0)
      item.SetProperty("CropBottom", 0.0)
      ```
-   - **Full-Screen / Center-Fitted Cutaway (`Scaling = resolve.SCALE_FIT`, `ZoomX = 1.0`, `ZoomY = 1.0`, `Pan = 0.0`, `Tilt = 0.0`, pre-padded onto opaque `tl_w x tl_h` `#04060A` canvas)**:
+   - **Full-Screen / Center-Fitted Cutaway (`Scaling = resolve.SCALE_USE_PROJECT`, `ZoomX = 1.0`, `ZoomY = 1.0`, `Pan = 0.0`, `Tilt = 0.0`, pre-padded onto opaque `tl_w x tl_h` `#04060A` canvas)**:
      - Covers 100% of `V5`/`V1` with zero speaker bleed and zero cropping.
      - Use Full-Screen cutaways whenever: showing documents/filings/screenshots/games/hardware, delivering metaphors/punchlines, hitting dramatic turns, breaking talking-head monotony (`> 20–25s` without a full visual break), masking A-roll jump-cuts (when seam is within `<= 10f`), or showing wide infrastructure/environments.
-   - **Optional Left-Side PiP Overlay (`Scaling = resolve.SCALE_FIT`, only when Left PiP is requested alongside talking head)**:
+   - **Optional Left-Side PiP Overlay (`Scaling = resolve.SCALE_USE_PROJECT`, only when Left PiP is requested alongside talking head)**:
      - **Portrait (`aspect < 0.85`)**: `ZoomX = 0.34–0.38`, `Pan = round(-560 * pan_scale)`, `Tilt = 40..80`, `Crop* = 0.0`.
      - **Square / Compact (`0.85 <= aspect < 1.30`)**: `ZoomX = 0.35–0.40`, `Pan = round(-550 * pan_scale)`, `Tilt = 40..100`.
      - **Landscape PiP (`aspect >= 1.30`)**: `ZoomX = 0.36–0.42`, `Pan = round(-520 * pan_scale)`, `Tilt = 40..100`.
      *(Skip Left PiP entirely when running a Full-Screen-only pass.)*
 
 3. **Subtle Animation (`Dynamic Zoom`) & Per-Project Consistent Transitions**:
-   - After enforcing `Scaling = resolve.SCALE_FIT` and `Crop* = 0.0`, enable eased Ken Burns motion (`item.SetProperty("DynamicZoomEnabled", True)`, `item.SetProperty("DynamicZoomEase", 2)`) on standard/sustained Full-Screen cutaways (keep `DynamicZoomEnabled = False` on rapid `< 60f` montage lists and PiP cards).
+   - After enforcing `Scaling = resolve.SCALE_USE_PROJECT` and `Crop* = 0.0`, enable eased Ken Burns motion (`item.SetProperty("DynamicZoomEnabled", True)`, `item.SetProperty("DynamicZoomEase", 2)`) on standard/sustained Full-Screen cutaways (keep `DynamicZoomEnabled = False` on rapid `< 60f` montage lists and PiP cards).
    - Design **one cohesive transition style per project** (`10` frames normally, `4` frames on rapid-fire lists, `category="simple"`) using verified transparent-safe built-ins: **`Blur Dissolve`**, **`Edge Wipe`**, **`Split`**, **`Non-Additive Dissolve`**, **`Center Wipe`**, or **`Cross Dissolve`** (avoid `Push`, `Clock Wipe`, and mirror-tiled `Slide Up`/`Slide Down`/`Zoom In`).
 
 4. **Visual Verification Gate (`ExportCurrentFrameAsStill`)**:

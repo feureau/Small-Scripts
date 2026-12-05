@@ -1,11 +1,13 @@
 You are acting as a Documentary Researcher, Senior Remotion Motion Graphics Engineer, Financial Data Visualizer, and DaVinci Resolve Automation Engineer.
 
 Your mission is to perform a **unified visual spotting pass** across the assembled talking-head / monologue A-roll track (`V5` with `A5` in standard `1. Assembly 24p HDR` templates, or `V1` with `A5`/`A6` in simple timelines) and the reference script in `<proj_dir>`, and populate:
-- **Video Track 7 (`V7`)** with **100% authentic archival/editorial photographs** (staged in `<proj_dir>/02_Footage/Images/` with untouched originals in `raw/` — or `<proj_dir>/img/` in legacy layouts — and imported into the Media Pool bin **`"B-Roll"`**), and
-- **Video Track 9 (`V9`)** with **3-Tier Remotion Motion Graphics, Kinetic Typography & Animated Data Scenes** (built with **both** the **`remotion-best-practices`** and **`remocn`** skills, rendered as 10-bit **ProRes 4444 `.mov` with alpha transparency** into `<proj_dir>/05_GFX_Audio/motion_graphics/renders/` — or `<proj_dir>/motion_graphics/renders/` — and imported into the Media Pool bin **`"Motion Graphics"`**),
+- **Video Track 7 (`V7`)** with **100% authentic archival/editorial photographs** (staged in `<proj_dir>/02_Footage/Images/` with untouched originals in `raw/` — or `<proj_dir>/img/` in legacy layouts — and imported into the Media Pool bin **`02_Footage/Images`** or its established legacy equivalent), and
+- **Video Track 9 (`V9`)** with **3-Tier Remotion Motion Graphics, Kinetic Typography & Animated Data Scenes** (built with **both** the **`remotion-best-practices`** and **`remocn`** skills, rendered as video-only **ProRes 4444 for alpha overlays** or **ProRes 422 for opaque full-frame cues** into `<proj_dir>/05_GFX_Audio/motion_graphics/renders/` — or `<proj_dir>/motion_graphics/renders/` — and imported into the Media Pool bin **`"Motion Graphics"`**),
 while keeping the grading track (**`V8`** `Film Look Creator`, or **`V6`** in legacy timelines) strictly untouched, so `V7` stills sit **underneath** grading and `V9` UI overlays sit **above** grading, plus exporting YouTube chapters while preserving existing `Blue` Shorts markers.
 
 ---
+
+For graphics on an edited timeline, use the [Remotion motion graphics workflow](../EDLFCPX/OTIO_Remotion_Motion_Graphics_Pipeline.md) for compositing, animation selection, cue timing, output codecs, and Resolve placement. Follow its [component and design guidance](../EDLFCPX/OTIO_Remotion_Motion_Graphics_Pipeline.md#select-and-adapt-components) and [graded-picture pilot check](../EDLFCPX/OTIO_Remotion_Motion_Graphics_Pipeline.md#pilot-the-hardest-representative-cue) before rendering the full cue set. Use one 1920 × 1080 assembly for partial B-roll and motion graphics unless 100% checkerboard was also approved. Export a project-local .drt backup and keep one delivered working timeline for single-timeline jobs. For archival images, use full-frame compositions by default. Small PiP image boxes require an explicit request. Follow the [shared Media Pool bins](DVR_Timeline_Assembly_From_Plan.md#shared-media-pool-organization).
 
 ### PHASE 0: DUAL-SKILL ACTIVATION (`remotion-best-practices` + `remocn`), DISCOVERY & TIMESTAMP RESOLUTION
 
@@ -19,7 +21,7 @@ while keeping the grading track (**`V8`** `Film Look Creator`, or **`V6`** in le
    - Connect to DaVinci Resolve via Python (`sys.stdout.reconfigure(encoding='utf-8')`).
    - Query the active timeline (`tl = proj.GetCurrentTimeline()`) for `FPS` (`24` or `23.976`), resolution (`tl_w x tl_h`, e.g., `1440x1080` 4:3 or `1920x1080` 16:9), `tl.GetStartFrame()`, and track contents:
      - **Dynamic Track Detection**: Check track `5` (`V5`) vs track `1` (`V1`) to locate the populated A-roll track (`aroll_track`), and detect the effects/grading track (`grade_track = 8` if `tl.GetItemListInTrack("video", 8)` or `aroll_track == 5`, else `6`). Never modify, unlock, or place clips on `grade_track` or empty reserved tracks (`V1`/`V2` in `1. Assembly 24p HDR` templates).
-     - **Timeline Backup**: Duplicate the active timeline into `f"{tl.GetName()} - Backup Before Visuals (V7 & V9)"`, then switch back (`proj.SetCurrentTimeline(tl)`).
+     - **Timeline Backup**: Export a .drt recovery copy into the project before adding visuals. Keep the approved timeline active.
 
 3. **Resolve Project Root (`proj_dir`) & Standard Numbered Folders — NEVER Create an `o/` Folder**:
    - Inspect the first clip on `aroll_track` (`tl.GetItemListInTrack("video", aroll_track)`) and step out of source subfolders (`02_Footage/Audio`, `02_Footage/Video`, `v/`) to locate `proj_dir`. Support numbered workspaces (`01_Docs/`, `02_Footage/Images/{raw,qa}/`, `03_Transcripts/`, `04_Timelines/Images/`, `05_GFX_Audio/motion_graphics/{studio,renders,qa}/`) first, or legacy `img/` + `motion_graphics/` if numbered folders do not exist. **Strictly NEVER create or write files into an `o/` subfolder**:
@@ -127,16 +129,16 @@ while keeping the grading track (**`V8`** `Film Look Creator`, or **`V6`** in le
      ```
    - For contiguous `< 120f` still montages, append and `SetRightOffset`-trim each still sequentially one-by-one before applying transitions (`alignment="center"` on touching seams, `"right"` on isolated entry, `"left"` on isolated exit), and batch timeline appends in chunks of **`<= 25` items per MCP call** to stay well under Resolve's 10-second timeout.
 
-5. **Mandatory `SCALE_FIT` Anti-Crop Rule, Opaque Full-Screen Matte Staging & Optional Left PiP (`1920x1080` 16:9 AND `1440x1080` 4:3)**:
+5. **Project Settings Scaling, Opaque Full-Screen Matte Staging & Optional Left PiP (`1920x1080` 16:9 AND `1440x1080` 4:3)**:
    - Query timeline resolution dynamically (`tl_w = int(tl.GetSetting("timelineResolutionWidth") or 1920)`, `tl_h = int(tl.GetSetting("timelineResolutionHeight") or 1080)`, `pan_scale = tl_w / 1920.0`).
-   - **CRITICAL ANTI-CROP MANDATE (`Scaling = resolve.SCALE_FIT`)**: Enforce `item.SetProperty("Scaling", resolve.SCALE_FIT)` (`2` = `"Scale entire image to fit"`) and `Crop* = 0.0` on **every `V7` image** so 0% of the photograph is auto-cropped by project mismatch settings.
+   - **PROJECT SETTINGS SCALING (`Scaling = resolve.SCALE_USE_PROJECT`)**: Enforce `item.SetProperty("Scaling", resolve.SCALE_USE_PROJECT)` (`0` = `"Project Settings"`) and `Crop* = 0.0` on **every `V7` image** and stage the still on a timeline-sized matte to preserve the intended framing.
    - **Opaque Matte Canvas Staging for Full-Screen Cutaways (Zero Speaker Bleed)**:
      - On `4:3` (`1440x1080`) or `16:9` (`1920x1080`) Full-Screen cutaways (`ZoomX = 1.0`, `ZoomY = 1.0`, `Pan = 0.0`, `Tilt = 0.0`), leaving transparent letterbox/pillarbox margins around `16:9`, `2:1`, or portrait stills allows the speaker's hands, shirt, and mic arm on `aroll_track` (`V5`/`V1`) to poke out behind the photo.
-     - Therefore, keep the untouched image in `raw/<slug>.jpg` and stage the Full-Screen `<slug>.jpg` pre-fitted onto an **opaque `tl_w x tl_h` obsidian matte canvas (`#04060A`)** (or subtle darkened blurred backdrop) so `resolve.SCALE_FIT` displays 100% of the uncropped image while covering **100%** of the speaker underneath. *(If updating files on disk after Media Pool import, call `mpi.ReplaceClip(staged_path)`.)*
+     - Therefore, keep the untouched image in `raw/<slug>.jpg` and stage the Full-Screen `<slug>.jpg` pre-fitted onto an **opaque `tl_w x tl_h` obsidian matte canvas (`#04060A`)** (or subtle darkened blurred backdrop) so `resolve.SCALE_USE_PROJECT` displays 100% of the uncropped image while covering **100%** of the speaker underneath. *(If updating files on disk after Media Pool import, call `mpi.ReplaceClip(staged_path)`.)*
    - **Editorial Triggers for Full-Screen Cutaways**: Use whenever showing visual proof/documents/games/hardware, metaphors/punchlines, dramatic pivots, talking-head breather resets (`> 20–25s` without a full visual break), masking A-roll jump-cuts (when seam lies within `<= 10f`), or wide infrastructure/environments.
-   - **Optional Left-Side PiP Overlay (`Scaling = resolve.SCALE_FIT`, only when explicitly using PiP)**:
+   - **Optional Left-Side PiP Overlay (`Scaling = resolve.SCALE_USE_PROJECT`, only when explicitly using PiP)**:
      - Keep `ZoomX = 0.34–0.42`, `Pan = round(-560..-520 * pan_scale)`, `Tilt = 40..100` (clear of center speaker and top Tier A zone). For Full-Screen-only passes, set `0` Left PiP overlays.
-   - **Animation (`Dynamic Zoom`) & Per-Project Consistent Transitions**: After setting `Scaling = resolve.SCALE_FIT` and `Crop* = 0.0`, apply subtle eased Ken Burns (`item.SetProperty("DynamicZoomEnabled", True)`, `item.SetProperty("DynamicZoomEase", 2)`) on Full-Screen cutaways (or `False` on `< 60f` rapid-fire montage cuts/PiP) and apply one cohesive `10f` (or `4f` on rapid lists) transition style per project via `AddTransition(..., category="simple")`: e.g., `Blur Dissolve`, `Edge Wipe`, `Split`, `Non-Additive Dissolve`, `Center Wipe`, or `Cross Dissolve` (avoid `Push`, `Clock Wipe`, and mirror-tiled `Slide Up`/`Slide Down`/`Zoom In`).
+   - **Animation (`Dynamic Zoom`) & Per-Project Consistent Transitions**: After setting `Scaling = resolve.SCALE_USE_PROJECT` and `Crop* = 0.0`, apply subtle eased Ken Burns (`item.SetProperty("DynamicZoomEnabled", True)`, `item.SetProperty("DynamicZoomEase", 2)`) on Full-Screen cutaways (or `False` on `< 60f` rapid-fire montage cuts/PiP) and apply one cohesive `10f` (or `4f` on rapid lists) transition style per project via `AddTransition(..., category="simple")`: e.g., `Blur Dissolve`, `Edge Wipe`, `Split`, `Non-Additive Dissolve`, `Center Wipe`, or `Cross Dissolve` (avoid `Push`, `Clock Wipe`, and mirror-tiled `Slide Up`/`Slide Down`/`Zoom In`).
 
 ---
 
@@ -190,7 +192,7 @@ while keeping the grading track (**`V8`** `Film Look Creator`, or **`V6`** in le
 ### PHASE 4: PROTOTYPE & FINAL VISUAL QA GATE + CHAPTERS
 
 1. **Prototype & Full Visual Verification**:
-   - Export timeline stills via `proj.ExportCurrentFrameAsStill(...)` across representative `V7` stills (checking `SCALE_FIT`, zero cropped heads, opaque matte hiding `V5`/`V1` speaker movement underneath) and `V9` Tier A / B / C overlays (verifying alpha compositing *above* `grade_track`, `4:3`/`16:9` speaker clearance, crisp typography, and zero `eyebrow == headline` or meta-footer artifacts), and inspect all exported JPGs with `read_file`.
+   - Export timeline stills via `proj.ExportCurrentFrameAsStill(...)` across representative `V7` stills (checking `SCALE_USE_PROJECT`, zero cropped heads, opaque matte hiding `V5`/`V1` speaker movement underneath) and `V9` Tier A / B / C overlays (verifying alpha compositing *above* `grade_track`, `4:3`/`16:9` speaker clearance, crisp typography, and zero `eyebrow == headline` or meta-footer artifacts), and inspect all exported JPGs with `read_file`.
    - Assert zero intra-track overlaps on `V7`/`V9`, `0` cross-track overlaps between `V7` Full-Screen stills and `V9`, and confirm `grade_track` (`V8`/`V6`) remains untouched.
 
 2. **Timeline Chapter Markers & YouTube Timestamps**:

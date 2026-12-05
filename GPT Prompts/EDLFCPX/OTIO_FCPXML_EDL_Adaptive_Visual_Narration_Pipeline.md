@@ -4,6 +4,10 @@ I have raw **non-talking-head, hybrid talk+action, or visual-montage recordings*
 
 ---
 
+### Confirm the visual treatment
+
+Apply the [visual treatment choices](OTIO_FCPXML_EDL_Talkinghead_Auto_Edit_Pipeline.md#confirm-the-visual-treatment) before proposing or adding supplemental visuals. Choose the base edit mode below from the recorded material. Apply the checkerboard instructions only when full B-roll is selected. Use the [minimal B-roll intercut workflow](OTIO_FCPXML_Minimal_B_Roll_Intercut_Pipeline.md) for partial coverage and the [Remotion workflow](OTIO_Remotion_Motion_Graphics_Pipeline.md) when motion graphics are requested.
+
 ### ADAPTIVE EXECUTION MODES (AUTO-SELECTED FROM FOLDER MATERIAL)
 
 Never force pure speech-only pruning onto non-talking footage (which would delete silent hands-on action or B-roll). After Phase 0 inspection, select the mode that best fits the folder:
@@ -43,7 +47,8 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
 │   └── Markers/          # <stem>_chapter_markers.edl
 ├── 05_GFX_Audio/         # Motion graphics, title cards, SFX, music stems
 ├── 06_Renders/           # Final exported MP4s
-└── 07_Thumbnails/        # Cover thumbnails
+└── 07_SEO/               # Publishing metadata
+    └── Thumbnails/       # Cover thumbnails
 ```
 
 > **Never create or write files into an `o/` subfolder.** Exclude `.LRF` proxies (move to `02_Footage/Proxies/` and rename `.LRF` $\rightarrow$ `.mp4`) and `.XML`/`.CTG`/`.BIN`/`.dat` sidecars from `02_Footage/Camera/` so they are never accidentally edited or imported as duplicate clips.
@@ -97,7 +102,7 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
 - **Mode V1 (Hybrid Talk + Action):**
   - Spoken segments: Apply the **Chronological Winner Rule** + **Anti-Retake & Anti-Deduplication Guard** (cross-diff any raw `*-Rec.srt` against Whisper, flag/sub-split any **stretched word `> 1.25s`** / `> 0.90s` on `<= 4`-char function words or **ghost-speech island `>= 180 ms`** of uncovered `rms_db > th_core`, enforce **`0` cross-event `1–15`-word tail-vs-head overlaps or dangling incomplete-clause tails** across `(E_i, E_{i+1})`, cut multi-take `.wav`s strictly on **Numbered Acoustic Burst Map** valleys, preserve natural mid-take pauses `<= 1.20s` / `<= 29 frames` when zero drops/ghost-speech sit inside them while trimming internal pauses `> 1.20s`, anchor every `src_in`/`src_out` strictly to its `5 ms` hysteresis onset/offset with **tight jump-cut handles `2f` pre / `2–4f` post** so total seam dead air `trail_silence(E_i) + lead_silence(E_{i+1})` lands at `4–6f` (`0.17s–0.25s`, hard cap `<= 0.30s` / `7f`; cap drop-boundary valley walks at `2–3f` pre / `3–4f` post), run the **3-frame outside-boundary RMS guard (`> th_floor + 6.0 dB`)** with straight cuts, and listen through **`scratch/seam_audit.mp3`** + `~90s` assembled spoken `.mp3` chunks via `read_file`).
   - Silent action segments: Keep active hands-on work intact; only trim dead camera-setup/drop tails and flag any overly long static stretches (`> 15s` with minimal change) in `edit_report.md` for optional manual speed-up.
-  - Output `04_Timelines/Assembly/edit_report.md` (including any **Spoken-Slip Callouts** observed during `read_file` listening—e.g., fluent word inversions logged with source clip + timeline `MM:SS` rather than Franken-splicing), `03_Transcripts/<stem>_cutlist.json`, and `03_Transcripts/<stem>_edited_timeline.srt` (covering spoken segments). If exporting `04_Timelines/Markers/<stem>_chapter_markers.edl`, emit `00:00:00:00`-based timecodes (matching `.otio`/`start=0`), include a closing `Outro` marker snapped to the CTA cut boundary **when** a spoken sign-off/CTA exists in the final `~25s` (never inventing a fake `Outro` when absent), and normalize Resolve marker imports dynamically via `tl.GetStartFrame()` (`unsnapped=[]`).
+  - Output `04_Timelines/Assembly/edit_report.md` (including any **Spoken-Slip Callouts** observed during `read_file` listening—e.g., fluent word inversions logged with source clip + timeline `MM:SS` rather than Franken-splicing), `03_Transcripts/<stem>_cutlist.json`, and `03_Transcripts/<stem>_edited_timeline.srt` (covering spoken segments). If exporting `04_Timelines/Markers/<stem>_chapter_markers.edl`, read and follow [the SEO Shorts chapter-marker prompt](../SEO/EDL_Shorts_Chapter_Markers.md) in timeline mode and emit `00:00:00:00`-based timecodes (matching `.otio`/`start=0`), include a closing `Outro` marker snapped to the CTA cut boundary **when** a spoken sign-off/CTA exists in the final `~25s` (never inventing a fake `Outro` when absent), and normalize Resolve marker imports dynamically via `tl.GetStartFrame()` (`unsnapped=[]`).
 
 - **Mode V2 (Visual Selects + Shot Sheet):**
   - Trim unstable head/tail frames on each clip; split long multi-action clips into clean visual beats (`~2–8s`) where natural camera/action transitions occur.
@@ -109,7 +114,7 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
   - Generate `[MY EDIT SRT]` (`03_Transcripts/<stem>_edited_timeline.srt`) from the VO using the full **Anti-Retake & Anti-Deduplication Guard** (`*-Rec.srt` cross-diff when present, `0` stretched words `> 1.25s`/`0.90s`, `0` ghost-speech islands `>= 180 ms`, `0` cross-event `1–15`-word tail-vs-head overlaps / dangling incomplete-clause tails, Burst-Mapped `.wav` retake cuts, `0` unscripted adjacent stutters, `>= 75%` script-sentence recall, preserve clean mid-take pauses `<= 1.20s` / `29f` while tightening cut seams to **tight jump-cut handles `2f` pre / `2–4f` post** anchored to `5 ms` hysteresis onset/offset with `trail_silence + lead_silence <= 0.30s` / `7f`, capped valley-seeking drop padding `2–3f`/`3–4f`, 3-frame outside-boundary RMS guard, and **end-to-end `scratch/seam_audit.mp3` + `~90s` assembled VO audio listening via `read_file` BEFORE starting visual spotting**; log any fluent **Spoken-Slip Callouts** with source clip + timeline `MM:SS` in `edit_report.md` without Franken-splicing; straight audio cuts, no audio micro-fades/crossfades).
   - Sub-split any VO block `> 11–12s` at natural clause boundaries (and force a clean split at the onset of any closing CTA/sign-off in the final `~25s` even if punctuation is missing) so visual cuts stay `5–12s`.
   - Match each `[MY EDIT SRT]` beat to the best visually verified camera subclip (or still), setting `src_out = src_in + rec_dur` (`100%` speed, clamped within `[0, clip.total_frames]`) with **`0` black frames** across `0..total_edited_frames`.
-  - Write `04_Timelines/B-Roll/<stem>_broll_spotting_sheet.md` (and `00:00:00:00`-based `04_Timelines/Markers/<stem>_chapter_markers.edl` with a closing `Outro` marker snapped to the CTA cut boundary whenever a sign-off/CTA exists, or omitting it when none exists).
+  - Write `04_Timelines/B-Roll/<stem>_broll_spotting_sheet.md`. Read and follow [the SEO Shorts chapter-marker prompt](../SEO/EDL_Shorts_Chapter_Markers.md) in timeline mode to export the zero-based `04_Timelines/Markers/<stem>_chapter_markers.edl` using the voiced beats and exact cut boundaries.
 
 ---
 
@@ -130,7 +135,7 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
        - `Video 1` (`"enabled": true`) / `Audio 1` (`"Audio Type": "Stereo"`, `"enabled": true`): Odd visual cuts (`1, 3, 5...`), linked `1:1` via `"Link Group ID"`.
        - `Video 2` (`"enabled": true`) / `Audio 2` (`"Audio Type": "Stereo"`, `"enabled": true`): Even visual cuts (`2, 4, 6...`), alternating checkerboard with **100% continuous `0..total_edited_frames` coverage** (`0` black frames), linked `1:1` via `"Link Group ID"`. Insert explicit `"Gap.1"` items on `V1/A1` and `V2/A2` whenever non-contiguous.
        - `Audio 3` & `Audio 4`: Empty `"Mono"` spacer tracks (`"children": []`).
-       - `Audio 5` (`"Audio Type": "Mono"`, `"enabled": true`): Narration / VO track (`Source Track ID: 4, Source Channel ID: 0` $\rightarrow$ `Ch 25` if 36-ch OBS `.mkv`; or `Source Track ID: 0, Source Channel ID: 0` if standalone `.wav`/`.mp4`).
+       - `Audio 5`: Centered narration from the project’s verified source stream and channel. For standalone mono audio use stream 0, channel 0.
 
 3. **CMX 3600 `.edl` & Companion FCP7 `xmeml version="5"` `.xml`**:
    - Emit valid CMX 3600 `.edl` (`TITLE:`, `FCM: NON-DROP FRAME`, `001..N`, `AX`, `B`, `C`, `01:00:00:00` record TC, `* FROM CLIP NAME:`, `* SOURCE FILE:`).

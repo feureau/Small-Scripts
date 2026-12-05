@@ -9,9 +9,10 @@ Your mission is to analyze the assembled dialogue from `04_Timelines/Assembly/<s
 Confirm or default cleanly to:
 1. **`.otio` Output Mode**:
    - **Images-Only Track `.otio` (Recommended Default):** Reads `Assembly/<stem>.otio` / `03_Transcripts/` strictly as read-only timestamp references and emits **1 single Video Track (`Video 1`, `0` empty spacer tracks, `0` audio tracks)** containing `Gap.1` + `Transition.1` + `Clip.2` Stills from frame `0`, ready to copy/paste or stack cleanly onto `V7` (or any track) of an already-edited timeline without duplicating camera video or audio. *(Alternative only if explicitly requested: **`V1`–`V6` Empty + `V7` Images** or **Combined Master `.otio`** cloning `V1`/`A5`/`A6`.)*
-2. **PiP & Anti-Crop Framing Mode**:
+2. **Full-frame image and overlay framing**:
+   - Default to opaque full-frame stills. Small picture-in-picture images require an explicit request. For transparent titles, diagrams, or image details over the presenter, use the [motion graphics compositing workflow](OTIO_Remotion_Motion_Graphics_Pipeline.md#choose-the-compositing-treatment-for-each-cue).
    - **Option 1 — Zero-Touch Pre-Framed RGBA Overlays (Recommended for Pure Offline `.otio`):** Keeps raw downloaded photos in `02_Footage/Images/raw/`, and renders exact `tl_w x tl_h` transparent RGBA `.png` overlays (`02_Footage/Images/framed/`) for **Left-Side PiP** (`ZoomX=0.35–0.40` left-zone placement, 0% crop) and **Full-Screen Fitted Cutaways** (longest-axis fit, transparent margins preserving `V1` behind) so `Ctrl+Shift+I` `.otio` import lands with exact PiP framing immediately.
-   - **Option 2 — Direct Raw / Matte-Staged Photo `.otio` Linking (Fastest for Full-Screen Passes):** Keeps untouched downloads in `02_Footage/Images/raw/<slug>.jpg` and stages Full-Screen photos onto an **opaque `tl_w x tl_h` obsidian matte canvas (`#04060A`)** at `02_Footage/Images/<slug>.jpg` (so `Scale entire image to fit` displays 100% of `16:9` / `2:1` / vertical portraits without exposing `V5`/`V1` speaker hands behind margins; link raw directly only if transparent margins are desired, or frame PiP via Resolve afterward).
+   - **Option 2 — Direct Raw / Matte-Staged Photo `.otio` Linking (Fastest for Full-Screen Passes):** Keeps untouched downloads in `02_Footage/Images/raw/<slug>.jpg` and stages Full-Screen photos onto an **opaque `tl_w x tl_h` obsidian matte canvas (`#04060A`)** at `02_Footage/Images/<slug>.jpg` (so clip scaling uses Project Settings and the staged matte displays 100% of `16:9` / `2:1` / vertical portraits without exposing `V5`/`V1` speaker hands behind margins; link raw directly only if transparent margins are desired, or frame PiP via Resolve afterward).
 3. **Timeline Resolution (`tl_w x tl_h`)**: Default `1920x1080` (`16:9`) or `1440x1080` (`4:3`) @ `24.0` fps (`pan_scale = tl_w / 1920.0`).
 
 ---
@@ -51,7 +52,7 @@ Confirm or default cleanly to:
    - **No Overlap & Cross-Track Awareness (`V7` vs. `V9`, Preserving Grading Track `V8`/`V6`)**: Enforce `next_rec_in >= prev_rec_out`. Keep `V7` Full-Screen stills mutually exclusive with `V9` items, and keep `V7` Left PiP clear of `V9` Left-Third/Full-Screen graphics.
 
 2. **Editorial Framing Decision: Full-Screen Fitted Cutaway vs. Left-Side PiP Overlay**:
-   - **NEVER crop photos** (`SCALE_FIT` / full uncropped longest-axis fit at `Crop* = 0.0`, opaque `tl_w x tl_h` `#04060A` matte for Full-Screen stills).
+   - **NEVER crop photos** (Project Settings scaling / pre-fit the image on the source matte at `Crop* = 0.0`, opaque `tl_w x tl_h` `#04060A` matte for Full-Screen stills).
    - **Use FULL-SCREEN FITTED CUTAWAY (`Zoom = 1.0`, `Pan = 0.0`, `Tilt = 0.0`) whenever ANY of these 6 conditions apply**:
      1. *"Show, Don't Tell"* Visual Evidence (documents, headlines, maps, game screenshots, hardware).
      2. Vivid Analogies, Metaphors & Visual Punchlines.
@@ -121,6 +122,6 @@ Before finishing, run an automated Python verification script asserting:
 
 Finish with concise **DaVinci Resolve Import Instructions**:
 1. Open your already-edited video timeline (e.g., `1. Assembly 24p HDR` with A-roll on `V5`/`A5` and `Film Look Creator` on `V8`, or `V1`/`V6` in simple layouts).
-2. Set *Project Settings $\rightarrow$ Master Settings* to **`<tl_w>x<tl_h>` / `24` fps** and keep *Media Storage $\rightarrow$ Frame Display Mode: Individual* (*Image Scaling $\rightarrow$ Scale entire image to fit* if using Option 2 stills).
+2. Set *Project Settings $\rightarrow$ Master Settings* to **`<tl_w>x<tl_h>` / `24` fps** and keep *Media Storage $\rightarrow$ Frame Display Mode: Individual*.
 3. Import **`04_Timelines/Images/<stem>_images.otio`** via **File $\rightarrow$ Import $\rightarrow$ Timeline...** (`Ctrl+Shift+I`) with *"Automatically import source clips into media pool"* checked (creates an images-only timeline).
 4. Press `Ctrl+A` → `Ctrl+C` on the imported image track, switch to your edited timeline, target **`V7`** (*underneath* grading track `V8`/`V6`), park playhead at **`00:00:00:00`**, and press `Ctrl+V` (or drag via Stacked Timelines).

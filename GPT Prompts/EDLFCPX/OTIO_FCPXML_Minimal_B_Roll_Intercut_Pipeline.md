@@ -4,6 +4,8 @@ You are acting as a Lead Documentary Editor, Archival Producer, and Offline NLE 
 
 Your mission is to keep an edited **talking-head monologue** as the visual backbone on camera (`enabled=true`) and intercut **selective, proof-driven B-roll cutaways** (local video clips + optional Zero-AI archival stills when no video clip fits) *only* when cutting away demonstrably strengthens a moment — then cut cleanly back to the speaker.
 
+Use one **1920 × 1080** Resolve assembly for the monologue, cutaways, and requested graphics. Keep the camera visible between cutaways and follow the [shared bins](../DaVinci%20Resolve/DVR_Timeline_Assembly_From_Plan.md#shared-media-pool-organization).
+
 **No Percentage Quota:** Never target, enforce, or pad toward any fixed B-roll percentage, floor, or ceiling. Decide every single cut away through **qualitative editorial appraisal** tailored to the specific monologue.
 
 ---
@@ -61,7 +63,7 @@ Keep the speaker **ON CAMERA BY DEFAULT**. Cut away to B-roll **only** when a be
 2. **`[Visual Demo]` — Visual-Only Information / Rapid Named List:** Speaker analyzes physical blocking, facial expression, prop detail, UI action, or an explicit comparison (**2-shot Contrast Pair** on `V2` $\rightarrow$ `V3`), **OR** names `2–4` specific works/items/figures in one breath (**`[Named Reference / List]`**, `1.8s–3.5s` flashes strictly bounded to the spoken names).
 3. **`[Cutaway Beat]` — Comedic or Dramatic Punctuation:** A brief (`1.8s–4.5s`) sharp reaction shot, ironic counterpoint, or visual punchline that lands harder than talking through it.
 4. **`[Audio Punch-In]` — Let the Source Speak:** Speaker pauses or tees up a line/SFX meant to breathe audibly at `0 dB` (spotlighted in Fairlight).
-5. **`[Archival Still]` *(Hybrid Zero-AI Fallback)*:** Speaker references a real-world person, primary document, historical place, or product with **no matching local video clip**. Source a verified Zero-AI image cleanly (Wikipedia REST Summary Lead Image API / Steam Store API / Wikimedia Commons `intitle:` search — **NEVER generate AI images**), stage onto an opaque `tl_w x tl_h` `#04060A` obsidian matte (`02_Footage/Images/<alpha_slug>.jpg`, strictly digit-free `[a-z_]` filenames, `SCALE_FIT`, `Crop*=0`, `10f Blur Dissolve`, Dynamic Zoom).
+5. **`[Archival Still]` *(Hybrid Zero-AI Fallback)*:** Speaker references a real-world person, primary document, historical place, or product with **no matching local video clip**. Source a verified Zero-AI image cleanly (Wikipedia REST Summary Lead Image API / Steam Store API / Wikimedia Commons `intitle:` search — **NEVER generate AI images**), stage onto an opaque `tl_w x tl_h` `#04060A` obsidian matte (`02_Footage/Images/<alpha_slug>.jpg`, strictly digit-free `[a-z_]` filenames, Project Settings scaling, `Crop*=0`, `10f Blur Dissolve`, Dynamic Zoom).
 
 **STAY ON CAMERA (Do Not Cut Away) Whenever:**
 - The speaker is delivering abstract analysis, opinion, philosophy, or moral takeaway.
@@ -108,9 +110,9 @@ Keep the speaker **ON CAMERA BY DEFAULT**. Cut away to B-roll **only** when a be
      4. **`Audio 1` (`"enabled": true`, native `"5.1"`/`"Stereo"`/`"Mono"`):** Linked `1:1` (`0 dB`) to **`Video 2` video cutaways ONLY** (`Gap.1` across camera-only and still-image spans).
      5. **`Audio 2` (`"enabled": true`, if `V3` has video):** Linked `1:1` (`0 dB`) to `Video 3` video cutaways only.
      6. **`Audio 3` & `Audio 4`:** Empty `"Mono"` spacers (`"children": []`).
-     7. **`Audio 5` (`"Mono"`, `Ch 25` `Source Track ID: 4`) & `Audio 6` (`"Mono"`, `Ch 31` `Source Track ID: 5` when active `> -50.0 dB`):** Linked `1:1` to `Video 1` Camera A-Roll.
+     7. **Audio 5 and optional Audio 6:** Use the cutlist’s verified project inputs, centered independently and linked to the enabled camera edit.
    - Emit companion FCP7 `xmeml version="5"` `.xml` with RFC `file://localhost/` URIs and `<enabled>`/`<locked>` appended at the **END** of every `<track>`.
-   - Emit `00:00:00:00`-based `<proj_dir>/04_Timelines/Markers/<stem>_chapter_markers.edl` enforcing the **Conditional Closing `Outro` Rule** (emit a closing `Outro` marker snapped to the CTA boundary only if a spoken sign-off/CTA exists in the final `~25s`; never fabricate a dummy `Outro`).
+   - Read and follow [the SEO Shorts chapter-marker prompt](../SEO/EDL_Shorts_Chapter_Markers.md) in timeline mode to emit `00:00:00:00`-based `<proj_dir>/04_Timelines/Markers/<stem>_chapter_markers.edl` enforcing the **Conditional Closing `Outro` Rule** (emit a closing `Outro` marker snapped to the CTA boundary only if a spoken sign-off/CTA exists in the final `~25s`; never fabricate a dummy `Outro`).
 
 4. **Direct DaVinci Resolve `.drt` Studio Assembly (Shared Prompt Delegation)**:
    - When asked to populate/assemble directly inside DaVinci Resolve Studio (either into an existing `.drt` project or creating a new `.drt` timeline), follow **`DaVinci Resolve/DVR_Timeline_Assembly_From_Plan.md`** (**Mode 2 — Minimal Intercut B-Roll**).
@@ -121,6 +123,6 @@ Keep the speaker **ON CAMERA BY DEFAULT**. Cut away to B-roll **only** when a be
 
 Run an automated Python verification check before finishing:
 1. Assert **`0` overlaps** inside Primary (`V2`/`V6`) and Secondary (`V3`/`V7`), `0` out-of-bounds timestamps, `0` credit/fade bleeds (`src_out_s <= ceiling`), `0` mid-word exits, `camera_track_enabled == True`, and `100%` contact-sheet visual sign-off (`read_file`).
-2. Assert every `target_url` / URI exists on disk (`0` digits in hybrid still filenames), `Audio 1`/`Audio 2` map only video cutaways (`0` audio items spawned for stills), and `Audio 5`/`Audio 6` route to `Ch 25`/`Ch 31` (`1:1` linked to Camera A-Roll).
+2. Assert every `target_url` / URI exists on disk (`0` digits in hybrid still filenames), `Audio 1`/`Audio 2` map only video cutaways (`0` audio items spawned for stills), and `Audio 5`/`Audio 6` match the selected source channels (`1:1` linked to Camera A-Roll).
 3. Print **informational-only coverage telemetry** (`On-Camera %`, `Video B-Roll %`, `Archival Stills %`, trigger breakdown counts) — **with ZERO percentage pass/fail threshold**.
-4. Provide concise Resolve import/Fairlight notes (remembering `Ctrl+Shift+I` on `.otio` preserves native `5.1` + `Ch 25`/`31`, and `[Audio Punch-In]` rows highlight where to duck `A5` / boost `A1`).
+4. Provide concise Resolve import/Fairlight notes (remembering `Ctrl+Shift+I` on `.otio` preserves the original B-roll layout and selected vocal mapping, and `[Audio Punch-In]` rows highlight where to duck `A5` / boost `A1`).

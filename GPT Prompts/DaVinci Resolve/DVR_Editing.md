@@ -31,6 +31,8 @@ I have raw talking-head / video-essay recordings in DaVinci Resolve Studio (mult
 
 ---
 
+For take selection, edge repair and final playback, apply the [monologue take and playback review](../EDLFCPX/OTIO_FCPXML_EDL_Talkinghead_Auto_Edit_Pipeline.md#monologue-take-and-playback-review) to the selected dialogue inputs. Use its review statuses for the deliverables below.
+
 ### PHASE 1: MULTI-CLIP WORD TRANSCRIPTION & WAVEFORM BOUNDARY ANALYSIS
 
 > **CRITICAL — SIDECAR `.srt` ROLE & STRICT BAN ON FULL-FILE WHISPER**:
@@ -38,7 +40,7 @@ I have raw talking-head / video-essay recordings in DaVinci Resolve Studio (mult
 > 2. **NEVER run `faster-whisper` on a full `.wav` file or `> 10.0s` speech window**: Whisper's 30-second sequence decoder silently deduplicates back-to-back retakes inside the same buffer and bridges them with `2.5s–10s` "stretched" word timestamps.
 
 1. **Extract Clean Vocal Stream (`0:a:0` or target raw vocal stream `0:a:4` / `0:a:5`) per Source `.mkv` Using Constant Linear Gain**:
-   - Each OBS `.mkv` recording contains 6 multi-channel audio streams (`36` channels total), where stream `0:a:0` carries the full-volume (`~ -18 dB`) vocal mix and streams `0:a:4` / `0:a:5` carry the raw mono tracks mapped to `A5 (Vocal 1)` and `A6 (Vocal 2)`.
+   - Probe stream order, channel counts and signal. Use the selected vocal input for review. Use the selected project routing for A5 and optional A6. Keep independently recorded inputs separate and verify their embedded channel numbers after assembly. Center each selected mono input and leave an unused input empty. References below to both vocal tracks apply when both are selected.
    - Extract 16 kHz mono WAV into `<v_dir>/raw_<clip_stem>.wav` (or `tempfile.gettempdir()`) with **constant linear gain** (`-af "volume=<gain_db>dB"`, never dynamic `loudnorm`/`dynaudnorm`):
      ```bash
      ffmpeg -y -i "<clip.mkv>" -map 0:a:<stream_idx> -af "volume=<gain_db>dB" -ac 1 -ar 16000 -c:a pcm_s16le "<v_dir>/raw_<clip_stem>.wav"
@@ -91,9 +93,7 @@ I have raw talking-head / video-essay recordings in DaVinci Resolve Studio (mult
 
 ### PHASE 3: FRAME-ACCURATE TIMELINE ASSEMBLY (`V1` + `A5 VOCAL 1` & `A6 VOCAL 2`)
 
-> **CRITICAL RESOLVE API RULE FOR MULTI-TRACK OBS MKV AUDIO**:
-> Never pass `'trackIndex'` or `'recordFrame'` inside `AppendToTimeline` dictionaries for these 36-channel `.mkv` clips! Passing `'trackIndex': 1` forces audio onto `A1 (dolbyatmos5.1.2)` and breaks the routing to `A5 (Vocal 1)` and `A6 (Vocal 2)`.
-> Instead, call `mediaPool.AppendToTimeline(clip_infos)` using **only** `{'mediaPoolItem': mpi, 'startFrame': src_in, 'endFrame': src_out}`. DaVinci Resolve will automatically place Video on **`V1`**, OBS Streams 1–4 on **`A1–A4`**, and the dual mono vocals on **`A5 (Vocal 1)`** and **`A6 (Vocal 2)`** in 100% locked sync. Then immediately delete all clips on `A1–A4`!
+> Verify mapping and record placement on a representative event before batching. For multi-stream OBS footage, target the selected vocal inputs explicitly where supported. The automatic append example below applies only when its observed placement matches the intended layout.
 
 1. **Clear Unlocked Assembly Tracks**:
    - Gather all existing timeline items on `V1` and `A1` through `A6`, deduplicate by `.GetUniqueId()`, and remove them via `tl.DeleteClips(items_to_delete, False)`.
@@ -111,7 +111,7 @@ I have raw talking-head / video-essay recordings in DaVinci Resolve Studio (mult
      ]
      appended_items = media_pool.AppendToTimeline(clip_infos)
      ```
-   - Note: In DaVinci Resolve's Python API, `endFrame` in `AppendToTimeline` is inclusive (`duration = endFrame - startFrame + 1`, or verify exact frame count on `V1` after appending).
+   - Calibrate the append end-frame convention with a known range. Read back source in/out, record in/out and A/V linkage for every event against the reviewed cutlist, including long takes at mixed rates.
 
 3. **Purge Unused OBS Audio Tracks (`A1` – `A4`)**:
    - Immediately collect all items placed on `A1`, `A2`, `A3`, and `A4` (`dolbyatmos5.1.2` tracks reserved for B-Roll/Atmos) and delete them without ripple:

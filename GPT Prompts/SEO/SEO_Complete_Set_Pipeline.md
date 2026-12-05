@@ -6,6 +6,8 @@ When given a project directory, render/output directory (`06_Renders/`, `o/`, `o
 
 Honor the user's requested action before entering any phase. Discussing, auditing, or planning this pipeline produces a plan only. Editing these prompt files changes their specifications only. Neither action authorizes transcription, image generation, video edits, or release-file generation. Execute the pipeline when the user requests execution; a path supplied during an already authorized task identifies its target without requiring repeated confirmation.
 
+For a Shorts marker EDL request, route directly to Phase 1C. Run only the source preparation needed for that EDL and any other deliverables the user requests. A complete SEO set can include an EDL when requested.
+
 ---
 
 ## ZERO-DUPLICATION & SUB-PROMPT EXECUTION MANDATE (NON-NEGOTIABLE)
@@ -26,7 +28,7 @@ Accept any user input pointing to a project root, a render/output folder (`06_Re
 
 1. **Target Output Directory, Video, SEO Directory & Stem (`<out_dir>`, `<seo_dir>`, `<video_path>`, `<base>`):**
    - Locate the target rendered video (`<base>.mp4` / `.mkv` / `.mov`) and/or root `<base>.srt` (e.g., `1. Godzilla Minus Zero 24p HDR.mp4`, `1. Assembly 24p HDR.srt`, ignoring already-generated `*-en.srt`, `*-zh.srt`, `*-id.srt` language variants). When both `*-top.mp4` and `*-bot.mp4` exist in `06_Renders/`, default to `*-top.mp4` unless the user specifies otherwise.
-   - Resolve `<seo_dir>`: in a numbered project, use or create `08_SEO/` and save root `.srt` deliverables in `<out_dir>` (`06_Renders/`) and root multi-platform SEO deliverables (`-youtube.txt`, `-youtube.json`, `-bilibili.txt`, `-bsky.txt`, `-instagram.txt`, `-patreon.txt`, `-tiktok.txt`, `-tumblr.txt`) in `08_SEO/`. Otherwise set `<seo_dir>` equal to `<out_dir>` (or when the user explicitly requests saving SEO beside the video).
+   - Resolve `<seo_dir>`: in a numbered project, use or create `07_SEO/` with covers under `07_SEO/Thumbnails/` and save root `.srt` deliverables in `<out_dir>` (`06_Renders/`) and root multi-platform SEO deliverables (`-youtube.txt`, `-youtube.json`, `-bilibili.txt`, `-bsky.txt`, `-instagram.txt`, `-patreon.txt`, `-tiktok.txt`, `-tumblr.txt`) in `07_SEO/`. Otherwise set `<seo_dir>` equal to `<out_dir>` (or when the user explicitly requests saving SEO beside the video).
    - Detect any *existing* mirrored output folders in the project (e.g., `output/`, `o/`, `v/`) so deliverables are mirrored cleanly at the end—**never create new unused sibling folders** (especially never invent an `o/` folder if none exists).
 2. **Transcripts & Ground-Truth Reference Inputs (`<proj_dir>` / `01_Docs/` / `03_Transcripts/` / `04_Timelines/Markers/`):**
    - Resolve `<json_dir>`: use `03_Transcripts/` if that directory exists (keeping `<out_dir>` clean for subtitles and uploader/SEO files), otherwise use `<out_dir>`.
@@ -34,7 +36,7 @@ Accept any user input pointing to a project root, a render/output folder (`06_Re
    - Locate any spoken monologue/script (`*monologue*.txt`, `*.md`, or `*essay*.txt` at project root or `01_Docs/`).
    - Locate any timeline chapter marker file (`*chapter_markers*.edl`) as candidate `MM:SS` chapter beats. Strip any `01:00:00:00` DaVinci Resolve timeline offset, cross-check every marker against `<json_dir>/<base>_words.json`, and drop or adjust any marker falling at or past the final rendered video's actual duration.
 3. **Optional Shorts Subfolders Check:**
-   - Check whether chapter-split Shorts folders exist (e.g., `1440p/`, `1080p/`, `Shorts/`). Do NOT run Shorts generation unless those subfolders already exist.
+   - Check whether chapter-split Shorts folders exist (e.g., `1440p/`, `1080p/`, `Shorts/`). Run per-file Shorts metadata only when the target Shorts renders exist.
 
 ---
 
@@ -67,6 +69,18 @@ Outputs in `<out_dir>`:
 
 ---
 
+## OPTIONAL PHASE 1C: SHORTS CHAPTER MARKER EDL
+
+Run when the user requests a Shorts marker EDL. Load the matching child prompt before scouting cuts or exporting:
+
+- **Standard Shorts from a finished render:** Follow [EDL_Shorts_Chapter_Markers.md](./EDL_Shorts_Chapter_Markers.md) in finished-render mode. Save `<base>-shorts.edl` beside the render.
+- **Three-minute Shorts from a finished render:** Follow [EDL_Shorts_3min_Chapter_Markers.md](./EDL_Shorts_3min_Chapter_Markers.md). Save `<base>-shorts-3min.edl` beside the render.
+- **Cut-aligned Shorts for an edited timeline:** Follow [EDL_Shorts_Chapter_Markers.md](./EDL_Shorts_Chapter_Markers.md) in timeline mode. Save `<stem>_chapter_markers.edl` in `04_Timelines/Markers/`.
+
+For a finished render, use its matching corrected English SRT and aligned word timings when available. For an EDL-only request, use existing matching English captions when the child prompt permits caption-based checks. If the captions are missing or stale, use Phases 1A and 1B to prepare them. Timeline mode takes its timing and offset from the selected edit. Both modes can run before any Shorts have been rendered. Follow the selected prompt's validation and report the EDL path and cut list. Use the user's requested output folder if specified.
+
+---
+
 ## PHASE 2: MULTILINGUAL SUBTITLES (`-zh` & `-id`)
 
 Run the translations requested for this release. For an unspecified multilingual set use both profiles below. For English plus Chinese, run only the Simplified Chinese profile. Use the corrected `<base>-en.srt` from Phase 1 (maintaining exact `1..N` indices and millisecond timestamps):
@@ -82,7 +96,7 @@ Run the translations requested for this release. For an unspecified multilingual
 
 ## PHASE 3: MULTI-PLATFORM SEO SUITE (ROOT VIDEO → `<seo_dir>`)
 
-Using `<base>-en.srt` as the Primary Source—supplemented by the reference monologue spelling, offset-normalized `*chapter_markers*.edl` beats cross-checked against `<json_dir>/<base>_words.json` and trimmed to the actual render duration—load and execute each prompt in `f:\GitHub\Small-Scripts\GPT Prompts\SEO\` and save outputs inside `<seo_dir>` (`08_SEO/` in numbered projects, otherwise the resolved destination):
+Using `<base>-en.srt` as the Primary Source—supplemented by the reference monologue spelling, offset-normalized `*chapter_markers*.edl` beats cross-checked against `<json_dir>/<base>_words.json` and trimmed to the actual render duration—load and execute each prompt in `f:\GitHub\Small-Scripts\GPT Prompts\SEO\` and save outputs inside `<seo_dir>` (`07_SEO/` in numbered projects, otherwise the resolved destination):
 
 For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use the exact target render and its corrected transcript. Keep approved title choices and optional title-thumbnail handoffs synchronized through `<seo_dir>/<base>-youtube-packaging.md`. Research and QA notes stay outside uploader JSON. This metadata phase does not implicitly authorize thumbnail generation.
 
@@ -122,9 +136,9 @@ For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use t
      - Call `./SEO_Tiktok.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Tiktok.md`) → save inside `<shorts_dir>/tiktok/<short_stem>-tiktok.txt`.
      - Call `./SEO_Instagram.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Instagram.md`) → save inside `<shorts_dir>/instagram/<short_stem>-instagram.txt`.
 
-2. **Pre-Split / Single-File Chapter Shorts JSON (`*chapter_markers*.edl` present & one combined JSON requested):**
-   When the user asks for chapter-split Shorts metadata as one JSON file from the root video (`<base>-en.srt` + `*chapter_markers*.edl`):
-   - Parse 24 fps `[start, end)` intervals from `*chapter_markers*.edl` (strip any `01:00:00:00` Resolve offset and skip standalone outro / sign-off markers unless requested).
+2. **Pre-Split / Single-File Chapter Shorts JSON (one combined JSON requested):**
+   When the user asks for chapter-split Shorts metadata as one JSON file from the root video, use `<base>-en.srt` and the selected marker EDL. Use the Phase 1C EDL when the user requests that cut set. Otherwise, use the existing project timeline chapter EDL when its cuts match the render.
+   - Derive `[start, end)` intervals from the consecutive marker starts and the verified render end. Use the verified frame rate and timecode base. Render EDLs are zero-based. Apply any verified timeline offset before matching a timeline EDL to the render. Skip standalone outro or sign-off sections unless requested.
    - Slice `<base>-en.srt` cues by cue midpoint into per-chapter transcripts so each chapter is authored strictly from its own spoken lines.
    - Author each chapter via `./SEO_yt_Short.md` and serialize all chapters together via `./SEO_yt_JSON.md` (`mode=short`, batch array mode).
    - Save as `<base>-shorts.json` matching the source video stem (or `main.json` if `yt.py` auto-discovery is requested).

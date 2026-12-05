@@ -112,15 +112,33 @@ def looks_like_file_token(token: str) -> bool:
     return Path(t).suffix.lower() in SUPPORTED_INPUT_EXTENSIONS
 
 
+def _is_symmetric_border_pair(a: int, b: int) -> bool:
+    if a <= 0 or b <= 0:
+        return False
+    return abs(a - b) <= max(3, int(0.35 * max(a, b)))
+
+
 def remove_existing_borders(img, tolerance=15):
     bg_color = img.getpixel((0, 0))
     bg = Image.new(img.mode, img.size, bg_color)
     diff = ImageChops.difference(img, bg)
     mask = Image.eval(diff, lambda x: 255 if x > tolerance else 0)
     bbox = mask.getbbox()
-    if bbox:
-        return img.crop(bbox)
-    return img
+    if not bbox:
+        return img
+
+    w, h = img.size
+    left, top, right, bottom = bbox
+    trim_l, trim_t, trim_r, trim_b = left, top, w - right, h - bottom
+
+    if not _is_symmetric_border_pair(trim_l, trim_r):
+        left, right = 0, w
+    if not _is_symmetric_border_pair(trim_t, trim_b):
+        top, bottom = 0, h
+
+    if (left, top, right, bottom) == (0, 0, w, h):
+        return img
+    return img.crop((left, top, right, bottom))
 
 
 def calculate_dynamic_dimensions(img_width, img_height, rw, rh, box):
