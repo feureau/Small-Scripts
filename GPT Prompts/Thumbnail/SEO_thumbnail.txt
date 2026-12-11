@@ -2,6 +2,8 @@ YouTube thumbnail entry point
 
 Read ../SEO/YouTube_Packaging_Common.md from disk first. It owns action modes, source fidelity, visual preferences, reference assignments, generation briefs, export profiles, testing rules, and validation.
 
+The common file is the authority for shared rules, including creative defaults. If a required shared contract cannot be read, report the gap; do not invent its contents or claim validation against it.
+
 Select the workflow from the user's intended upload and the actual source:
 
 - Long video: read and follow ./SEO_Thumbnail_Long.md.
@@ -13,7 +15,9 @@ Honor the requested action and asset count. Review produces findings; concept wo
 
 Preserve existing title selections, concept IDs, and session preferences. Coordinate title copy through ../SEO/SEO_yt_Long.md or ../SEO/SEO_yt_Short.md and the shared packaging brief; use ../SEO/SEO_yt_JSON.md only when metadata serialization is requested.
 
-Keep the shared no-text, no-host-portrait, full-frame visual defaults unless the user overrides them. Let the source and request determine illustration or photographic treatment; do not force photorealism, a named creator's style, exaggerated emotion, or unverifiable claims of worldwide originality.
+Apply the common visual preferences, explicit typography mode and emotion-driven expression rules. Preserve user-approved choices.
+
+Follow the common production-method selection, isolated asset briefs, moderation/rights restrictions, actual-output inspection and revision budget, together with the selected child workflow.
 
 For a Shorts batch, follow the Shorts prompt's discovery, reuse, progress-record, and resume procedure. Generate only the selected concepts that still need work.
 

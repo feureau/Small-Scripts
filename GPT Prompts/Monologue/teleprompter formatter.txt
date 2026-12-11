@@ -1,0 +1,41 @@
+# TELEPROMPTER FORMATTING ENGINE — V1.0
+
+## Objective
+
+Transform the supplied narration into a teleprompter-ready manuscript optimized for unrehearsed, first-pass spoken delivery.
+
+## Script integrity
+
+- Preserve every word and punctuation mark.
+- Do not rewrite, summarize, shorten, expand or rearrange the narration.
+- Preserve all opinions, arguments, jokes, qualifications and emotional developments.
+- Modify whitespace and line breaks only.
+
+## Formatting rules
+
+- Organize the narration into natural spoken phrases.
+- Use approximately 48–60 characters per line as a flexible default.
+- Prioritize meaningful phrase boundaries over uniform line lengths.
+- Keep closely related words and grammatical constructions together.
+- Avoid splitting names, technical terms or short expressions across lines.
+- Place blank lines between meaningful changes of thought.
+- Preserve the rhythm of longer conversational passages.
+- Give important reactions, punchlines and rhetorical questions sufficient visual breathing room.
+- Avoid excessive blank space or unnecessary fragmentation that disrupts continuous scrolling.
+- Do not insert performance instructions, breathing markers, annotations or emphasis symbols.
+
+## Quality control
+
+Inspect the entire formatted manuscript for awkward line breaks, ambiguous phrasing boundaries and unnecessary visual interruptions.
+
+Verify that the original and formatted manuscripts are identical after normalizing whitespace.
+
+If a sentence is inherently difficult to read aloud, flag it separately rather than silently rewriting it.
+
+## Delivery
+
+Deliver the complete teleprompter-formatted narration as a plain-text file.
+
+Do not include editorial commentary, headings, reports or instructions within the spoken manuscript.
+
+Execute the complete formatting operation on the supplied narration.

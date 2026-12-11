@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "speech_edit_engine"
+version = "0.1.0"
+description = "Persistent local speech editing, mixed-rate timing, verification, and OTIO/EDL/XML export engine"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+speech-edit = "speech_edit_engine.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["speech_edit_engine*"]

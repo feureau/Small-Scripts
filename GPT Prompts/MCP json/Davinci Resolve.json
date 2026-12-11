@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "davinci_resolve": {
+      "command": "C:\\Program Files\\Blackmagic Design\\DaVinci Resolve\\ResolveMCP.exe",
+      "args": []
+    }
+  }
+}

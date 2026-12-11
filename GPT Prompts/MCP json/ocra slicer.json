@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "orcaslicer": {
+      "command": "C:\\Users\\Feureau\\.orcaslicer-mcp-venv\\Scripts\\orcaslicer-mcp.exe",
+      "args": [],
+      "env": {
+        "APPDATA": "C:\\Users\\Feureau\\AppData\\Roaming",
+        "LOCALAPPDATA": "C:\\Users\\Feureau\\AppData\\Local",
+        "USERPROFILE": "C:\\Users\\Feureau"
+      }
+    }
+  }
+}

@@ -652,6 +652,13 @@ DELIVERY_TARGET_LOOKUP = {
 }
 DELIVERY_TARGET_REVERSE = {v: k for k, v in DELIVERY_TARGET_LOOKUP.items()}
 DEFAULT_DELIVERY_TARGET = "custom"
+HYBRID_AUDIO_SOURCE_LABELS = {
+    "video1": "Video 1",
+    "video2": "Video 2",
+    "mix": "Mix Video 1 + Video 2",
+}
+HYBRID_AUDIO_SOURCE_CODES = {label: code for code, label in HYBRID_AUDIO_SOURCE_LABELS.items()}
+DEFAULT_HYBRID_AUDIO_MIX_VIDEO2 = "50"
 
 YT_COMPATIBLE_CODECS = {"aac", "opus", "libopus", "eac3", "flac"}
 
@@ -3760,6 +3767,21 @@ def get_bitrate(output_resolution_key, framerate, is_hdr, source_height=None, so
     return BITRATES.get(key, {}).get(mapped_key, BITRATES["SDR_NORMAL_FPS"]["1080p"])
 
 
+def hybrid_audio_source(options, orientation=None):
+    orientation = orientation or options.get("orientation")
+    source = options.get("hybrid_audio_source", "video1")
+    return source if orientation == "hybrid-duo (dual source)" and source in HYBRID_AUDIO_SOURCE_LABELS else "video1"
+
+
+def hybrid_audio_mix_balance(options):
+    raw = options.get("hybrid_audio_mix_video2", DEFAULT_HYBRID_AUDIO_MIX_VIDEO2)
+    try:
+        balance = float(raw)
+    except (ValueError, TypeError):
+        balance = 50.0
+    return balance if 0 <= balance <= 100 else 50.0
+
+
 def _hybrid_sources_swapped(options, orientation=None):
     """Swap only video routing for dual-source hybrid jobs."""
     return ((orientation or options.get("orientation")) == "hybrid-duo (dual source)"
@@ -3956,6 +3978,11 @@ def get_job_hash(job_options, extra_data=""):
     # Keep legacy hashes byte-for-byte unchanged for every unswapped job.
     if _hybrid_sources_swapped(job_options):
         keys_to_hash.append("hybrid_swap_sources=True")
+    audio_source = hybrid_audio_source(job_options)
+    if audio_source != "video1":
+        keys_to_hash.append(f"hybrid_audio_source={audio_source}")
+        if audio_source == "mix":
+            keys_to_hash.append(f"hybrid_audio_mix_video2={hybrid_audio_mix_balance(job_options):g}")
     hash_str = "|".join(str(k) for k in keys_to_hash)
     if extra_data:
         hash_str += f"|{extra_data}"
@@ -4456,6 +4483,8 @@ class WorkflowPresetManager:
             "audio_surround_51": DEFAULT_AUDIO_SURROUND_51,
             "audio_passthrough": DEFAULT_AUDIO_PASSTHROUGH,
             "audio_delivery_target": DEFAULT_DELIVERY_TARGET,
+            "hybrid_audio_source": "video1",
+            "hybrid_audio_mix_video2": DEFAULT_HYBRID_AUDIO_MIX_VIDEO2,
             "sofa_file": DEFAULT_SOFA_PATH,
             "sofa_gain": DEFAULT_SOFA_GAIN,
             "sofa_normalize": DEFAULT_SOFA_NORMALIZE,
@@ -5211,6 +5240,10 @@ class VideoProcessorApp:
         self.sofa_spk_tbr_var = self.sofa_spk_vars["TBR"]
 
         self.audio_delivery_target_var = tk.StringVar(value=DELIVERY_TARGET_CUSTOM)
+        self.hybrid_audio_source_var = tk.StringVar(value=HYBRID_AUDIO_SOURCE_LABELS["video1"])
+        self.hybrid_audio_mix_video2_var = tk.StringVar(value=DEFAULT_HYBRID_AUDIO_MIX_VIDEO2)
+        self.hybrid_audio_mix_video2_var.trace_add(
+            "write", lambda *_: self._update_selected_jobs("hybrid_audio_mix_video2"))
         self.audio_delivery_target_var.trace_add('write', lambda *a: [
             self._on_delivery_target_changed(),
             self._update_selected_jobs('audio_delivery_target')])
@@ -5812,6 +5845,7 @@ class VideoProcessorApp:
 
     def _on_delivery_target_changed(self):
         code = DELIVERY_TARGET_LOOKUP.get(self.audio_delivery_target_var.get(), "custom")
+        mix = self._update_hybrid_audio_source_controls()
         hints = {
             "custom": "Manual track selection. Sofalizer requires a surround source.",
             "youtube_stereo":
@@ -5828,9 +5862,10 @@ class VideoProcessorApp:
                 "codecs will warn in the console.",
         }
         if hasattr(self, "delivery_hint_label"):
-            self.delivery_hint_label.config(text=hints.get(code, ""))
+            self.delivery_hint_label.config(
+                text="Mix mode encodes one stereo track." if mix else hints.get(code, ""))
 
-        manual_state = "normal" if code == "custom" else "disabled"
+        manual_state = "normal" if code == "custom" and not mix else "disabled"
         for cb in (getattr(self, "audio_cb_mono", None),
                    getattr(self, "audio_cb_stereo", None),
                    getattr(self, "audio_cb_sofa", None),
@@ -5840,7 +5875,7 @@ class VideoProcessorApp:
                 cb.config(state=manual_state)
 
         archival = (code == "archival")
-        sofa_state = "disabled" if archival else "normal"
+        sofa_state = "disabled" if archival or mix else "normal"
         if hasattr(self, "sofa_entry"):
             self.sofa_entry.config(state=sofa_state)
         if hasattr(self, "sofa_browse_btn"):
@@ -6694,8 +6729,8 @@ class VideoProcessorApp:
         self.hybrid_swap_sources_cb.pack(side=tk.LEFT, padx=(15, 0))
         ToolTip(self.hybrid_swap_sources_cb,
                 "Exchange only the video feeds. Each position keeps its size, "
-                "aspect, handling, zoom, offsets, and pad color. Audio stays "
-                "with Video 1. Original/Adaptive sizes use the original pair.")
+                "aspect, handling, zoom, offsets, and pad color. The Audio Source "
+                "setting uses the original input numbers. Original/Adaptive sizes use the original pair.")
         self.hybrid_routing_label = ttk.Label(self.hybrid_frame)
         self.hybrid_routing_label.pack(fill=tk.X, pady=(0, 3))
 
@@ -7813,6 +7848,25 @@ class VideoProcessorApp:
                                             font=("Arial", 9, "bold"), wraplength=650, justify=tk.LEFT)
         self.audio_notice_label.pack(fill=tk.X, padx=5, pady=2)
         self.audio_notice_frame.pack_forget()
+
+        source_group = ttk.LabelFrame(parent, text="Hybrid Duo Audio Source", padding=10)
+        source_group.pack(fill=tk.X, pady=(0, 8))
+        self.hybrid_audio_source_combo = ttk.Combobox(
+            source_group, textvariable=self.hybrid_audio_source_var,
+            values=list(HYBRID_AUDIO_SOURCE_LABELS.values()), state="readonly", width=24)
+        self.hybrid_audio_source_combo.pack(side=tk.LEFT)
+        self.hybrid_audio_source_combo.bind("<<ComboboxSelected>>", lambda _: (
+            self._update_selected_jobs("hybrid_audio_source"), self._update_audio_options_ui()))
+        ttk.Label(source_group, text="Video 2 share (%):").pack(side=tk.LEFT, padx=(15, 4))
+        self.hybrid_audio_mix_entry = ttk.Spinbox(
+            source_group, from_=0, to=100, textvariable=self.hybrid_audio_mix_video2_var, width=5)
+        self.hybrid_audio_mix_entry.pack(side=tk.LEFT)
+        ToolTip(self.hybrid_audio_mix_entry,
+                "50 is an equal mix. 0 uses Video 1 only. 100 uses Video 2 only.")
+        ToolTip(self.hybrid_audio_source_combo,
+                "Mix mode encodes one stereo track. It uses the highest-channel track "
+                "from each input and applies the stereo loudness settings.")
+        self._update_hybrid_audio_source_controls()
 
         delivery_group = ttk.LabelFrame(parent, text="Delivery Target", padding=10)
         delivery_group.pack(fill=tk.X, pady=(0, 8))
@@ -9388,6 +9442,8 @@ class VideoProcessorApp:
                 self.hybrid_bottom_path_var.set(file_path)
 
     def _toggle_orientation_options(self):
+        if hasattr(self, "hybrid_audio_source_combo"):
+            self._update_audio_options_ui()
         orientation = self.orientation_var.get()
         current_alignment = self.subtitle_alignment_var.get()
         hybrid_modes = ("hybrid (stacked)", "hybrid-duo (dual source)")
@@ -9927,6 +9983,7 @@ class VideoProcessorApp:
                     pass
 
     def _update_hybrid_ui_labels(self):
+        self._update_hybrid_audio_source_controls()
         if not hasattr(self, 'top_video_frame') or not hasattr(self, 'bottom_video_frame'):
             return
         layout_mode = self.hybrid_layout_var.get() if hasattr(self, 'hybrid_layout_var') else "auto"
@@ -10668,7 +10725,7 @@ class VideoProcessorApp:
     def _toggle_audio_norm_options(self):
         backend = self.encoder_backend_var.get()
         is_nvencc_only = (backend == "nvencc_only")
-        is_passthrough = self.audio_passthrough_var.get()
+        is_passthrough = self.audio_passthrough_var.get() and not self._update_hybrid_audio_source_controls()
         if is_nvencc_only or is_passthrough:
             state_ln = state_dyn = state_lw = "disabled"
         else:
@@ -10685,7 +10742,22 @@ class VideoProcessorApp:
             widget.config(state=state_lw)
         self._update_selected_jobs("normalize_audio", "use_dynaudnorm", "use_loudness_war")
 
+    def _update_hybrid_audio_source_controls(self):
+        is_duo = self.orientation_var.get() == "hybrid-duo (dual source)"
+        mix = is_duo and self.hybrid_audio_source_var.get() == HYBRID_AUDIO_SOURCE_LABELS["mix"]
+        if hasattr(self, "hybrid_audio_source_combo"):
+            self.hybrid_audio_source_combo.config(state="readonly" if is_duo else "disabled")
+            self.hybrid_audio_mix_entry.config(state="normal" if mix else "disabled")
+        return mix
+
     def _update_audio_options_ui(self):
+        mix = self._update_hybrid_audio_source_controls()
+        if hasattr(self, "delivery_target_combo"):
+            self.delivery_target_combo.config(state="disabled" if mix else "readonly")
+            self._on_delivery_target_changed()
+        if mix:
+            self._toggle_audio_norm_options()
+            return
         target_code = DELIVERY_TARGET_LOOKUP.get(self.audio_delivery_target_var.get(), "custom")
         if target_code != "custom":
             archival = (target_code == "archival")
@@ -10928,6 +11000,8 @@ class VideoProcessorApp:
             "audio_passthrough": self.audio_passthrough_var.get(),
             "audio_delivery_target": DELIVERY_TARGET_LOOKUP.get(
                 self.audio_delivery_target_var.get(), DEFAULT_DELIVERY_TARGET),
+            "hybrid_audio_source": HYBRID_AUDIO_SOURCE_CODES.get(self.hybrid_audio_source_var.get(), "video1"),
+            "hybrid_audio_mix_video2": self.hybrid_audio_mix_video2_var.get(),
             "sofa_file": self.sofa_file_var.get(),
             "sofa_gain": self.sofa_gain_var.get(),
             "sofa_normalize": self.sofa_normalize_var.get(),
@@ -12326,6 +12400,10 @@ class VideoProcessorApp:
         target_code = options.get("audio_delivery_target", DEFAULT_DELIVERY_TARGET)
         self.audio_delivery_target_var.set(
             DELIVERY_TARGET_REVERSE.get(target_code, DELIVERY_TARGET_CUSTOM))
+        self.hybrid_audio_source_var.set(HYBRID_AUDIO_SOURCE_LABELS.get(
+            options.get("hybrid_audio_source"), HYBRID_AUDIO_SOURCE_LABELS["video1"]))
+        self.hybrid_audio_mix_video2_var.set(str(options.get(
+            "hybrid_audio_mix_video2", DEFAULT_HYBRID_AUDIO_MIX_VIDEO2)))
         self.hybrid_layout_var.set(options.get("hybrid_layout", DEFAULT_HYBRID_LAYOUT))
         self.hybrid_swap_sources_var.set(
             options.get("hybrid_swap_sources", DEFAULT_HYBRID_SWAP_SOURCES))
@@ -12683,6 +12761,43 @@ class VideoProcessorApp:
                                             base_dir, loudnorm_stats, use_sofalizer=False), []
         print(f"[WARN] Unknown delivery target '{target}'; using custom.")
         return self._build_custom_audio_segment(file_path, options, base_dir, loudnorm_stats), []
+
+    def _build_hybrid_audio_mix(self, sources, options):
+        video2_share = hybrid_audio_mix_balance(options) / 100
+        filter_parts = []
+        pads = []
+        weights = []
+        for (input_index, path), weight in zip(sources, (1 - video2_share, video2_share)):
+            if not weight:
+                continue
+            streams = get_audio_stream_info(path)
+            if not streams:
+                print(f"[WARN] No audio in {os.path.basename(path)}. Skipping it in the mix.")
+                continue
+            stream = max(streams, key=lambda stream: int(stream.get("channels", 0)))
+            layout = ("pan=stereo|c0=c0|c1=c0" if int(stream.get("channels", 0)) == 1
+                      else "aformat=channel_layouts=stereo")
+            pad = f"[duo_mix_{input_index}]"
+            filter_parts.append(
+                f"[{input_index}:{stream['index']}]asetpts=PTS-STARTPTS,"
+                f"{layout},aresample={AUDIO_SAMPLE_RATE}{pad}")
+            pads.append(pad)
+            weights.append(weight)
+        if not pads:
+            return ["-an"], []
+        if len(pads) == 2:
+            weight_string = " ".join(f"{weight:g}" for weight in weights)
+            filter_parts.append(
+                f"{''.join(pads)}amix=inputs=2:duration=longest:"
+                f"weights='{weight_string}':normalize=0[duo_mix]")
+            mix_pad = "[duo_mix]"
+        else:
+            mix_pad = pads[0]
+        loudness_chain = self._auto_loudness_chain(options, "stereo")
+        filter_parts.append(f"{mix_pad}{','.join(loudness_chain or ['anull'])}[duo_stereo]")
+        return (["-filter_complex", ";".join(filter_parts), "-map", "[duo_stereo]",
+                 "-c:a", "aac", "-b:a", f"{STEREO_BITRATE_K}k",
+                 "-disposition:a:0", "default", "-metadata:s:a:0", "title=Hybrid Duo Stereo Mix"], [])
 
     def _passthrough_audio_args(self, file_path):
         # v8.68 PCM PASSTHROUGH FIX
@@ -13564,6 +13679,7 @@ class VideoProcessorApp:
             if orientation == "hybrid-duo (dual source)":
                 _source1_path, _source2_path = self._resolve_hybrid_source_paths(
                     job['video_path'], options)
+                options["_hybrid_original_audio_paths"] = (_source1_path, _source2_path)
                 _layout_info = get_video_info(_source1_path)
                 _seam_info_bot = get_video_info(_source2_path)
                 options["hybrid_bottom_path"] = _source2_path
@@ -13743,8 +13859,13 @@ class VideoProcessorApp:
                 if max_dur > 0:
                     duration = min(duration, max_dur)
             loudnorm_stats = None
-            if options.get("normalize_audio", False) and not options.get("audio_passthrough"):
-                loudnorm_stats = self.measure_loudnorm_first_pass(job['video_path'], options,
+            audio_source = hybrid_audio_source(options, orientation)
+            if (audio_source != "mix" and options.get("normalize_audio", False)
+                    and not options.get("audio_passthrough")):
+                loudnorm_path = job['video_path']
+                if orientation == "hybrid-duo (dual source)":
+                    loudnorm_path = _source2_path if audio_source == "video2" else _source1_path
+                loudnorm_stats = self.measure_loudnorm_first_pass(loudnorm_path, options,
                                                                   base_dir=base_dir)
                 if loudnorm_stats:
                     options["_loudnorm_stats"] = loudnorm_stats
@@ -14210,7 +14331,7 @@ class VideoProcessorApp:
             total_bits = max_size_mb * 8 * 1024 * 1024
             audio_deduction_kbps = 0
             target_code = options.get("audio_delivery_target", DEFAULT_DELIVERY_TARGET)
-            if target_code == "youtube_stereo":
+            if hybrid_audio_source(options) == "mix" or target_code == "youtube_stereo":
                 audio_deduction_kbps += STEREO_BITRATE_K
             elif target_code == "youtube_stereo_51":
                 audio_deduction_kbps += STEREO_BITRATE_K + SURROUND_BITRATE_K
@@ -15635,6 +15756,24 @@ class VideoProcessorApp:
                 cmd.extend(["-ss", str(seek_start)])
             cmd += (["-hwaccel", "cuda", "-hwaccel_output_format",
                      "cuda"] if use_cuda_decoder_bot else []) + ["-c:v", decoder_bot, "-i", bot_path]
+        audio_source = hybrid_audio_source(options, orientation)
+        audio_inputs = [(0, file_path)]
+        if orientation == "hybrid-duo (dual source)":
+            video_paths = (file_path, bot_path)
+            original_paths = options.get("_hybrid_original_audio_paths", video_paths)
+            picks = (0, 1) if audio_source == "mix" else (int(audio_source == "video2"),)
+            audio_inputs = []
+            next_input_index = 2
+            for pick in picks:
+                source_path = original_paths[pick]
+                input_index = pick
+                if source_path != video_paths[pick]:
+                    if seek_start is not None:
+                        cmd.extend(["-ss", str(seek_start)])
+                    cmd.extend(["-vn", "-sn", "-dn", "-i", source_path])
+                    input_index = next_input_index
+                    next_input_index += 1
+                audio_inputs.append((input_index, source_path))
         if seek_duration is not None:
             cmd.extend(["-t", str(seek_duration)])
         _fmt = options.get("output_format", "")
@@ -15772,14 +15911,24 @@ class VideoProcessorApp:
                 ffmpeg_upscale_algo = "lanczos"
         eff_w, eff_h = None, None
         video_out_tag = "0:v:0"
-        audio_cmd_parts, audio_stream_groups = self.build_audio_segment(
-            file_path, options, base_dir=base_dir,
-            loudnorm_stats=options.get("_loudnorm_stats"))
+        audio_index, audio_path = audio_inputs[0]
+        if audio_source == "mix":
+            audio_cmd_parts, audio_stream_groups = self._build_hybrid_audio_mix(audio_inputs, options)
+        else:
+            audio_cmd_parts, audio_stream_groups = self.build_audio_segment(
+                audio_path, options, base_dir=base_dir,
+                loudnorm_stats=options.get("_loudnorm_stats"))
+            if audio_index:
+                for index, arg in enumerate(audio_cmd_parts[:-1]):
+                    if arg == "-map" and audio_cmd_parts[index + 1].startswith("0:"):
+                        audio_cmd_parts[index + 1] = f"{audio_index}:{audio_cmd_parts[index + 1][2:]}"
         audio_fc_str = ""
         try:
             audio_fc_index = audio_cmd_parts.index("-filter_complex")
             audio_fc_str = audio_cmd_parts.pop(audio_fc_index + 1)
             audio_cmd_parts.pop(audio_fc_index)
+            if audio_source != "mix" and audio_index:
+                audio_fc_str = re.sub(r"\[0:(?=\d+\])", f"[{audio_index}:", audio_fc_str)
         except ValueError:
             pass
         if orientation in ["hybrid (stacked)", "hybrid-duo (dual source)"]:
@@ -16599,9 +16748,9 @@ class VideoProcessorApp:
                             idx += 1
                             i += 2
                             continue
-                        elif val.startswith("0:a"):
+                        elif val.startswith(f"{audio_index}:a"):
                             try:
-                                streams = get_audio_stream_info(file_path)
+                                streams = get_audio_stream_info(audio_path)
                             except Exception:
                                 streams = []
                             if streams:
@@ -16611,7 +16760,7 @@ class VideoProcessorApp:
                                     blank_a_tag = f"a_blank_{idx}"
                                     out_a_tag = f"a_pt_{idx}_blank"
                                     audio_fc_extra.append(
-                                        f"[0:a:{s_idx}]asetpts=PTS-STARTPTS,aresample=48000[a_pt_{idx}];"
+                                        f"[{audio_index}:a:{s_idx}]asetpts=PTS-STARTPTS,aresample=48000[a_pt_{idx}];"
                                         f"anullsrc=r=48000:cl={cl}:d={_blank_dur}[{blank_a_tag}];"
                                         f"[a_pt_{idx}][{blank_a_tag}]concat=n=2:v=0:a=1[{out_a_tag}]"
                                     )
@@ -16884,6 +17033,7 @@ class VideoProcessorApp:
     def validate_processing_settings(self):
         issues = []
         warnings = []
+        gui_mix = self._update_hybrid_audio_source_controls()
         if self.encoder_backend_var.get() in ["nvencc_with_ffmpeg", "nvencc_only",
                                               "nvencc_video_with_ffmpeg_audio"] and \
                 not check_nvencc_availability():
@@ -16900,7 +17050,7 @@ class VideoProcessorApp:
                     issues.append(f"HDR embed LUT file not found: '{hdr_lut}'")
                 delivery_target = DELIVERY_TARGET_LOOKUP.get(
                     self.audio_delivery_target_var.get(), DEFAULT_DELIVERY_TARGET)
-                if delivery_target == "youtube_stereo_eclipsa":
+                if delivery_target == "youtube_stereo_eclipsa" and not gui_mix:
                     issues.append(
                         "Embedding a .cube LUT requires an MKV container, which is incompatible "
                         "with IAMF/Eclipsa delivery (MP4 only). Disable LUT embedding or choose another audio target.")
@@ -17017,7 +17167,7 @@ class VideoProcessorApp:
                 "FFmpeg priority must be one of: idle, below_normal, normal, above_normal, "
                 "high, realtime.")
         target_code = DELIVERY_TARGET_LOOKUP.get(self.audio_delivery_target_var.get(), "custom")
-        if target_code == "youtube_stereo_eclipsa":
+        if target_code == "youtube_stereo_eclipsa" and not gui_mix:
             if self.encoder_backend_var.get() != "ffmpeg_only":
                 issues.append(
                     "The Eclipsa (IAMF) delivery target requires the FFmpeg-only backend. "
@@ -17040,12 +17190,25 @@ class VideoProcessorApp:
                               "youtube_stereo_eclipsa"}
         for _job in self.processing_jobs:
             _jopts = _job.get("options", {})
+            _audio_source = hybrid_audio_source(_jopts)
+            if _audio_source == "mix":
+                try:
+                    balance = float(_jopts.get("hybrid_audio_mix_video2", DEFAULT_HYBRID_AUDIO_MIX_VIDEO2))
+                    if not 0 <= balance <= 100:
+                        raise ValueError
+                except (ValueError, TypeError):
+                    issues.append(f"Job '{_job.get('display_name', '?')}' needs a Video 2 share between 0 and 100.")
+                continue
             _jt = _jopts.get("audio_delivery_target", DEFAULT_DELIVERY_TARGET)
             _needs_sofa = False
             _why = ""
             if _jt in _sofa_auto_targets:
                 try:
-                    _streams = get_audio_stream_info(_job.get("video_path", ""))
+                    _audio_path = _job.get("video_path", "")
+                    if _jopts.get("orientation") == "hybrid-duo (dual source)":
+                        _paths = self._resolve_hybrid_source_paths(_audio_path, _jopts)
+                        _audio_path = _paths[int(_audio_source == "video2")]
+                    _streams = get_audio_stream_info(_audio_path)
                     _max_ch = max((int(s.get("channels", 0))
                                    for s in _streams), default=0)
                 except Exception as _e:
@@ -17079,7 +17242,7 @@ class VideoProcessorApp:
                     f"       Fix: restore the file, point the Audio "
                     f"tab at an existing .sofa, or pick a different "
                     f"Delivery Target.")
-        if target_code == "custom":
+        if target_code == "custom" and not gui_mix:
             if self.audio_stereo_sofalizer_var.get() and not self.audio_passthrough_var.get():
                 sofa_path = self.sofa_file_var.get()
                 if not sofa_path:

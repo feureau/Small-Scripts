@@ -8,15 +8,17 @@ Use one **1920 × 1080** Resolve assembly for the monologue, cutaways, and reque
 
 **No Percentage Quota:** Never target, enforce, or pad toward any fixed B-roll percentage, floor, or ceiling. Decide every single cut away through **qualitative editorial appraisal** tailored to the specific monologue.
 
+> **Required shared engine:** Read and follow the [shared speech editing, timing and verification contract](OTIO_Shared_Speech_Editing_Engine.md) before execution. It supersedes conflicting backend, timebase, cache and QA instructions; preserve all project-specific editorial, routing, track-layout and deliverable policies. Do not assume any proposed CLI is installed.
+
 ---
 
 ### QUICK CLARIFICATION CHECK (Default Cleanly Without Blocking)
 
 Confirm or default cleanly to:
 1. **Track Placement (Camera Always Enabled Above-Gap Composite)**:
-   - **Offline `.otio` / New `.drt` Default:** Camera A-Roll on **`V1` (`enabled=true`)**, primary B-roll cutaways on **`V2` (`enabled=true`)**, secondary cutaways (for back-to-back contrast pairs only) on **`V3` (`enabled=true`)**, B-roll video audio on **`A1`/`A2` (`0 dB`, linked `1:1`)**, Vocals on **`A5`/`A6`**. *(Direct Resolve `.drt` attachment auto-adapts cleanly to `V6`/`V7` above enabled `V5` Camera if A-roll already sits on `V5`.)*
+   - **Standard track layout for live Resolve and requested interchange.** Keep the camera visible on `V5`, put partial B-roll picture on `V6`, and link its original audio on `A3`. Place back-to-back comparison shots consecutively on `V6`. Use `A5` and optional `A6` for the verified narration inputs.
 2. **B-Roll Sources:** Local video libraries (`<broll_dir>` movies, episodes, trailers, reaction clips, screen recordings, gameplay) **+ Hybrid Zero-AI Archival Stills/Screenshots** (`02_Footage/Images/`) *only* when an essential visual proof has no matching local video clip.
-3. **B-Roll Audio (`A1`/`A2`):** Keep original audio linked & enabled at **`0 dB`** (preserving `5.1` / `Stereo` / `Mono` channel layout from `ffprobe`) for Fairlight mixing, explicitly tagging **`[Audio Punch-In]`** cues meant to take over the audio spotlight (`0` audio items spawned on `A1`/`A2` for still images).
+3. **B-Roll Audio (`A3`).** Keep the original audio linked and enabled with native channel mapping and the planned clip gain. Mark intentional `[Audio Punch-In]` cues. Preserve the imported A3 track and mixer. Stills carry no audio.
 
 ---
 
@@ -38,13 +40,9 @@ Confirm or default cleanly to:
 
 4. **3-Tier Offline Word-Level Timestamp Resolution (`rec_f` & `rec_end_f`)**:
    - Resolve exact spoken word frames on `[MY EDIT SRT]` (`00:00:00,000` @ `24.0` fps) without touching Resolve:
-     - **Tier 1 (Preferred):** Map `03_Transcripts/*cutlist*.json` (`events[]`) + `03_Transcripts/whisper_words_cache.json`:
-       ```python
-       rec_f = ev["rec_in"] + (w["start_frame"] - ev["src_in"])
-       rec_end_f = min(ev["rec_out"], ev["rec_in"] + (w["end_frame"] - ev["src_in"]))
-       ```
-     - **Tier 2:** Parse `03_Transcripts/*edited_timeline*.srt` aligned against `01_Docs/*monologue*.txt`.
-     - **Tier 3:** Isolated `<= 10.0s` RMS-chunked `faster-whisper` (`word_timestamps=True`, `vad_filter=False`) if no edited transcript exists yet (or run `OTIO_FCPXML_EDL_Talkinghead_Auto_Edit_Pipeline.md` first for raw MKVs).
+     - **Tier 1 (Preferred):** Load `03_Transcripts/edited_words.json` with the current assembly revision. Use `rec_in` and exclusive `rec_out` for the word anchors (`rec_f` / `rec_end_f`).
+     - **Tier 2:** Reconstruct from the raw source word cache and cutlist using the [shared speech editing, timing and verification contract](OTIO_Shared_Speech_Editing_Engine.md) section 4; never add native source frames directly to record frames.
+     - **Tier 3:** Align actual reconstructed edited narration with a tested supported ASR/aligner. SRT-only anchors are approximate until verified. Store edited anchors separately from source caches.
 
 ---
 
@@ -83,7 +81,7 @@ Keep the speaker **ON CAMERA BY DEFAULT**. Cut away to B-roll **only** when a be
 - Every cue MUST declare `start_word: "<word>@<rec_f>"`, `end_word: "<word>@<rec_end_f>"`, `spoken_span_text`, `trigger_tag`, and `editorial_justification`:
   - `rec_in`: land on trigger word onset (`-0..4f`, snapping `±8f` onto an adjacent Mode A cut seam when clean).
   - `rec_out`: exit cleanly back to camera on a sentence/clause boundary or vocal breath (`<= next_clause_first_word.rec_f - 2f`) — **never cut back to camera mid-word**.
-  - Allow adjacent `V2` $\rightarrow$ `V3` (or `V6` $\rightarrow$ `V7`) contrast/list sequences *only* when the script makes an explicit back-to-back comparison or rapid named list; return to camera between distinct points rather than chaining unrelated clips.
+  - Allow back-to-back comparison or rapid-list cuts on `V6` with sequential linked audio on `A3` when the narration calls for them. Return to camera between distinct points.
 
 #### Step 4 — Full-Span Bleed Audit & `100%` Visual Contact-Sheet Verification (`read_file`)
 1. **Full-Span Subtitle Bleed Audit & Ceilings:** Print and inspect every subtitle overlapping `[src_in - 1.5s, src_out + 0.5s]` for every video pick, asserting `src_out_s <= ceiling` against `<broll_dir>/episode_ceilings.json` (`0` scene/credit/fade bleeds; cache any newly discovered episode ceiling back into `<broll_dir>/episode_ceilings.json`).
@@ -101,15 +99,17 @@ Keep the speaker **ON CAMERA BY DEFAULT**. Cut away to B-roll **only** when a be
    - Chronological 5-column table:
      `| My Video Timestamp (IN --> OUT) | Audio Cue (Spoken Line & Anchors) | Source File / Plate | Source Timestamp / Framing | Trigger Tag & Editorial Justification |`
 
-3. **Primary `.otio` (`Resolve_OTIO v1.0`) & Companion FCP7 `.xml` (`<proj_dir>/04_Timelines/B-Roll/<stem>_minimal_broll.otio`)**:
+Use the [shared delivery workflow](OTIO_Shared_Speech_Editing_Engine.md#delivery-workflow) for direct Resolve assembly. Reuse the verified source scouting and framing data for the exact edition before extracting new review strips.
+
+3. **Requested `.otio` (`Resolve_OTIO v1.0`) & Companion FCP7 `.xml` (`<proj_dir>/04_Timelines/B-Roll/<stem>_minimal_broll.otio`)**:
    - Root: `"OTIO_SCHEMA": "Timeline.1"`, `"metadata": {"Resolve_OTIO": {"Resolve OTIO Meta Version": "1.0"}}`, `"global_start_time": RationalTime(0.0, 24.0)`.
-   - Exact track order (monologue-primary overlay stack):
-     1. **`Video 1` (`"enabled": true`):** Camera A-Roll (`events[]`), `100%` contiguous (`0..total_edited_frames`).
-     2. **`Video 2` (`"enabled": true`):** Primary Minimal B-Roll Cutaways (`Gap.1` + `Clip.2` items; `10f` dissolves on `[Archival Still]` plates where handles allow, hard cuts on video).
-     3. **`Video 3` (`"enabled": true`, include when contrast/list pairs exist):** Secondary B-Roll Cutaways (`Gap.1` + `Clip.2`).
-     4. **`Audio 1` (`"enabled": true`, native `"5.1"`/`"Stereo"`/`"Mono"`):** Linked `1:1` (`0 dB`) to **`Video 2` video cutaways ONLY** (`Gap.1` across camera-only and still-image spans).
-     5. **`Audio 2` (`"enabled": true`, if `V3` has video):** Linked `1:1` (`0 dB`) to `Video 3` video cutaways only.
-     6. **`Audio 3` & `Audio 4`:** Empty `"Mono"` spacers (`"children": []`).
+   - Use the live track layout in the export. Keep spacer tracks wherever required to retain these track indices.
+     1. **`Video 5` (enabled).** Continuous camera A-roll.
+     2. **`Video 6` (enabled).** Partial cutaway picture with gaps for the presenter. Insert stills on the picture track with their planned duration.
+     3. **`Audio 1` and `Audio 2`.** Keep their track indices and any explicitly planned content.
+     4. **`Audio 3` (enabled).** One audio item per `V6` video cutaway with matching source and record bounds and the same link group. Keep gaps for camera-only and still-image spans. Match the imported track format when exporting an HDR assembly, and encode the source channels independently.
+     5. **`Audio 4`.** Keep its track index and any explicitly planned content.
+     6. Preserve any planned look and graphics tracks.
      7. **Audio 5 and optional Audio 6:** Use the cutlist’s verified project inputs, centered independently and linked to the enabled camera edit.
    - Emit companion FCP7 `xmeml version="5"` `.xml` with RFC `file://localhost/` URIs and `<enabled>`/`<locked>` appended at the **END** of every `<track>`.
    - Read and follow [the SEO Shorts chapter-marker prompt](../SEO/EDL_Shorts_Chapter_Markers.md) in timeline mode to emit `00:00:00:00`-based `<proj_dir>/04_Timelines/Markers/<stem>_chapter_markers.edl` enforcing the **Conditional Closing `Outro` Rule** (emit a closing `Outro` marker snapped to the CTA boundary only if a spoken sign-off/CTA exists in the final `~25s`; never fabricate a dummy `Outro`).
@@ -122,7 +122,7 @@ Keep the speaker **ON CAMERA BY DEFAULT**. Cut away to B-roll **only** when a be
 ### PHASE 3: AUTOMATED VERIFICATION GATE & CREATOR HANDOFF
 
 Run an automated Python verification check before finishing:
-1. Assert **`0` overlaps** inside Primary (`V2`/`V6`) and Secondary (`V3`/`V7`), `0` out-of-bounds timestamps, `0` credit/fade bleeds (`src_out_s <= ceiling`), `0` mid-word exits, `camera_track_enabled == True`, and `100%` contact-sheet visual sign-off (`read_file`).
-2. Assert every `target_url` / URI exists on disk (`0` digits in hybrid still filenames), `Audio 1`/`Audio 2` map only video cutaways (`0` audio items spawned for stills), and `Audio 5`/`Audio 6` match the selected source channels (`1:1` linked to Camera A-Roll).
+1. Check `V6` cutaways for overlaps, out-of-bounds ranges and credit/fade bleed. Verify clean narration boundaries, enabled camera visibility in gaps and the planned still durations. Inspect the visual QA samples.
+2. Verify media paths, matching video/audio bounds and one linked `A3` audio item per `V6` video cutaway. Verify zero audio for stills, zero partial B-roll audio spill onto `A1`/`A2`, and the selected narration inputs on `A5` and optional `A6`.
 3. Print **informational-only coverage telemetry** (`On-Camera %`, `Video B-Roll %`, `Archival Stills %`, trigger breakdown counts) — **with ZERO percentage pass/fail threshold**.
-4. Provide concise Resolve import/Fairlight notes (remembering `Ctrl+Shift+I` on `.otio` preserves the original B-roll layout and selected vocal mapping, and `[Audio Punch-In]` rows highlight where to duck `A5` / boost `A1`).
+4. Report the saved `V6/A3` layout and any mix decisions. Use `A3` for the source-audio side of any planned audio punch-in. Include import instructions when delivering an interchange file.

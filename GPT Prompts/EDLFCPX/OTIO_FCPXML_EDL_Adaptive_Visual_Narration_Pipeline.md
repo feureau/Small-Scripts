@@ -2,6 +2,8 @@ You are acting as an elite Video Editor and Offline NLE Interchange Engineer (`R
 
 I have raw **non-talking-head, hybrid talk+action, or visual-montage recordings** in a project folder (`<proj_dir>` — typically camera `.MP4`/`.MOV` clips with 2-channel stereo audio, optional `.ARW`/`.JPG` stills, and optionally a narration script or standalone voiceover `.mkv`/`.wav`). **Nothing has been imported into DaVinci Resolve yet.** Your mission is to inspect the material, **adaptively select the best editing mode for that specific folder**, execute the entire edit offline via Python + FFmpeg + `faster-whisper` (where speech/VO exists), and output ready-to-import timeline interchange files (**`Resolve_OTIO v1.0` `.otio` as the primary DaVinci Resolve deliverable**, plus **CMX 3600 `.edl`** and companion **FCP7 `xmeml v5` `.xml`**), leaving DaVinci Resolve untouched so I can import everything in one click.
 
+> **Required shared engine:** Read and follow the [shared speech editing, timing and verification contract](OTIO_Shared_Speech_Editing_Engine.md) before execution. It supersedes conflicting backend, timebase, cache and QA instructions; preserve all project-specific editorial, routing, track-layout and deliverable policies. Do not assume any proposed CLI is installed.
+
 ---
 
 ### Confirm the visual treatment
@@ -83,11 +85,9 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
 
 1. **Constant Linear Gain Audio Extraction (When Speech or VO Exists — NO `loudnorm` / `dynaudnorm`)**:
    - Measure `max_volume` via `ffmpeg ... -af volumedetect -f null -`.
-   - Compute `linear_gain_db = -3.0 - measured_max_peak_db` and extract 16 kHz mono WAV (`-af "volume=<gain_db>dB" -ac 1 -ar 16000`).
-   - **Windows CUDA DLL Injection (`transcribe.py` pattern) & Unbuffered Logs (`python -u`)**: Before importing `faster_whisper` on Windows, register `torch/lib` and `site-packages/nvidia/*/bin` via `os.add_dll_directory()` and `PATH` so `cublas64_12.dll` resolves on CUDA; fall back to `device="cpu", compute_type="int8"` only if CUDA is genuinely unavailable. Always invoke long-running probing, Whisper, and contact-sheet scripts with `python -u` so logs stream live instead of buffering.
-   - **Isolated `<= 10.0s` RMS-Chunked `faster-whisper` (NEVER Full-File)**: Recursively split any active RMS speech chunk `> 10.0s` at its deepest internal `5 ms` RMS valley (`>= 80 ms` dip, `>= 2.5s` from edges) before transcribing so back-to-back restarts never share one Whisper window; transcribe each `<= 10.0s` chunk individually as an isolated PCM slice (`medium.en` or `large-v3-turbo` on CUDA `float16`, falling back to `base.en` only if constrained; `word_timestamps=True`, `vad_filter=False`, `condition_on_previous_text=False`, `repetition_penalty=1.0`, `no_repeat_ngram_size=0`, `0.25s` zero-silence padding, plus the **Short-Word Blip Guard** for `2–5 frame` spikes `> -35 dBFS`).
-   - **Anti-Syllable-Clipping Edge Rule**: Compute chunk RMS on a **high-pass-only waveform (`highpass=f=120`, NEVER `lowpass=f=3500`)** so `3.5–10 kHz` sibilants/plosives are preserved, use a **`5 ms` two-threshold hysteresis edge walk** down to `th_floor = p5 + 3.0 dB` for `25 ms` quantized outward (`floor`/`ceil`), and snap any surgical word split across `±150 ms` to the deepest local `5 ms` valley (never `pin_out=True` `0f` raw Whisper truncation).
-   - **Ambient-Noise Hallucination Guard (Preserving Real Stutters)**: Reject any Whisper segment where `no_speech_prob > 0.60`, `avg_logprob < -1.0`, `compression_ratio > 2.4`, non-ASCII characters exceed `25%` (when `language="en"`), or a short chunk (`<= 4` words) has mean word probability `< 0.55`; only reject `>= 3x` n-gram loops when paired with low confidence (`avg_logprob < -0.85` or `no_speech_prob > 0.40`) so genuine spoken stutters remain visible for retake pruning. Auto-load any `*_whisper_fixes.json` from the reference media root when formatting `[MY EDIT SRT]`. Cache to `03_Transcripts/whisper_words_cache.json`.
+   - Compute `linear_gain_db = -3.0 - measured_max_peak_db` and extract 16 kHz mono WAV (`-af "pan=mono|c0=c<target_channel>,volume=<gain_db>dB" -ar 16000`).
+   - Use exact selected source channel, original audio PTS offsets, and full-band reference for edges. Follow the [shared speech editing, timing and verification contract](OTIO_Shared_Speech_Editing_Engine.md) sections 0–3 for primary verbatim ASR, alignment, stable take IDs and targeted legacy Faster Whisper recovery. Preserve all raw evidence, including uncertain speech. Use CUDA for supported inference. Apply these operations only where speech or VO exists; never delete silent action.
+
 
 2. **Adaptive Visual Inspection (Mode V1 Silent Action / Mode V2 / Mode V3)**:
    - Never guess what happens inside non-talking clips. Use `ffmpeg` (via `python -u`) to extract lightweight inspection keyframes/contact sheets into a scratch temp folder (scaled to folder size: e.g., `1` frame every `2–5s` or scene-change frames `select='gt(scene,0.3)'` tiled into contact sheets). When assembling Pillow sheets, always open temp images via `with Image.open(tmp) as im: imgs.append(im.copy())` before `tmp.unlink()` to prevent Windows `WinError 32` file locks.
@@ -113,7 +113,7 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
 - **Mode V3 (Narration-Driven Visual Edit):**
   - Generate `[MY EDIT SRT]` (`03_Transcripts/<stem>_edited_timeline.srt`) from the VO using the full **Anti-Retake & Anti-Deduplication Guard** (`*-Rec.srt` cross-diff when present, `0` stretched words `> 1.25s`/`0.90s`, `0` ghost-speech islands `>= 180 ms`, `0` cross-event `1–15`-word tail-vs-head overlaps / dangling incomplete-clause tails, Burst-Mapped `.wav` retake cuts, `0` unscripted adjacent stutters, `>= 75%` script-sentence recall, preserve clean mid-take pauses `<= 1.20s` / `29f` while tightening cut seams to **tight jump-cut handles `2f` pre / `2–4f` post** anchored to `5 ms` hysteresis onset/offset with `trail_silence + lead_silence <= 0.30s` / `7f`, capped valley-seeking drop padding `2–3f`/`3–4f`, 3-frame outside-boundary RMS guard, and **end-to-end `scratch/seam_audit.mp3` + `~90s` assembled VO audio listening via `read_file` BEFORE starting visual spotting**; log any fluent **Spoken-Slip Callouts** with source clip + timeline `MM:SS` in `edit_report.md` without Franken-splicing; straight audio cuts, no audio micro-fades/crossfades).
   - Sub-split any VO block `> 11–12s` at natural clause boundaries (and force a clean split at the onset of any closing CTA/sign-off in the final `~25s` even if punctuation is missing) so visual cuts stay `5–12s`.
-  - Match each `[MY EDIT SRT]` beat to the best visually verified camera subclip (or still), setting `src_out = src_in + rec_dur` (`100%` speed, clamped within `[0, clip.total_frames]`) with **`0` black frames** across `0..total_edited_frames`.
+  - Match each `[MY EDIT SRT]` beat to the best visually verified camera subclip (or still), setting the native source endpoint from record duration and actual source timebase at 1.0 playback speed (reject out-of-bounds selections) with **`0` black frames** across `0..total_edited_frames`.
   - Write `04_Timelines/B-Roll/<stem>_broll_spotting_sheet.md`. Read and follow [the SEO Shorts chapter-marker prompt](../SEO/EDL_Shorts_Chapter_Markers.md) in timeline mode to export the zero-based `04_Timelines/Markers/<stem>_chapter_markers.edl` using the voiced beats and exact cut boundaries.
 
 ---
@@ -121,10 +121,10 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
 ### PHASE 3: INTERCHANGE COMPILATION (`.otio`, `.edl` & FCP7 `xmeml v5` `.xml`)
 
 1. **Frame-Rate & Timecode Precision**:
-   - Target timeline rate defaults to **`24.000 fps`** (`rate: 24.0` in OTIO; `<timebase>24</timebase>`, `<ntsc>FALSE</ntsc>`, NDF start `01:00:00:00` = frame `86400` in XML/EDL). *(If 100% of a folder's clips are `60000/1001` `59.94 fps` and no `24p` VO is present, you may optionally target `59.94` or conform cleanly to `24.0`—state the chosen timeline rate clearly.)*
-   - Compute source `in`/`out` frames using each clip's exact `src_fps` (`round(sec * 24000 / 1001)` for `23.976`, `round(sec * 60000 / 1001)` for `59.94`, `round(sec * 24)` for `24.0`). Set timeline `(end - start) == (out - in)` (`100%` speed).
+   - Target timeline rate defaults to **`24.000 fps`** (`rate: 24.0` in OTIO; `<timebase>24</timebase>`, `<ntsc>FALSE</ntsc>`, NDF start `01:00:00:00` = frame `86400` in XML/EDL). Keep 24 fps even for mixed-rate sources unless explicitly directed otherwise.
+   - Compute source `in`/`out` frames using each clip's exact `src_fps` (`round(sec * 24000 / 1001)` for `23.976`, `round(sec * 60000 / 1001)` for `59.94`, `round(sec * 24)` for `24.0`). Derive record ranges from elapsed source time at 1.0 playback speed under the shared rational timing contract.
 
-2. **Primary DaVinci Resolve Master — OpenTimelineIO `.otio` (`Resolve_OTIO v1.0`)**:
+2. **Requested OpenTimelineIO export (Resolve_OTIO v1.0).** For direct Resolve delivery, assemble from the validated plan using the [shared delivery workflow](OTIO_Shared_Speech_Editing_Engine.md#delivery-workflow). Apply the interchange instructions below when packaging an offline export.
    - Root: `"OTIO_SCHEMA": "Timeline.1"`, `"metadata": {"Resolve_OTIO": {"Resolve OTIO Meta Version": "1.0"}}`, `"global_start_time": RationalTime(0.0, <timeline_rate>)`.
    - `ExternalReference.1`: exact Windows `"target_url"`, `"available_range"` using each clip's native `src_fps` and `total_src_frames`.
    - **Camera Audio Linked on `A1` (`Stereo`)**:
@@ -137,7 +137,7 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
        - `Audio 3` & `Audio 4`: Empty `"Mono"` spacer tracks (`"children": []`).
        - `Audio 5`: Centered narration from the project’s verified source stream and channel. For standalone mono audio use stream 0, channel 0.
 
-3. **CMX 3600 `.edl` & Companion FCP7 `xmeml version="5"` `.xml`**:
+3. **Requested CMX 3600 EDL and FCP7 XML exports**
    - Emit valid CMX 3600 `.edl` (`TITLE:`, `FCM: NON-DROP FRAME`, `001..N`, `AX`, `B`, `C`, `01:00:00:00` record TC, `* FROM CLIP NAME:`, `* SOURCE FILE:`).
    - Emit companion FCP7 `.xml` (`file://localhost/F:/...` RFC URIs, `<enabled>`/`<locked>` placed at the **END** of every `<track>` after all `<clipitem>` elements, and `1:1` `<link>` symmetry).
 
@@ -145,8 +145,8 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
 
 ### PHASE 4: OFFLINE VALIDATION GATE & IMPORT INSTRUCTIONS
 
-Before delivering, run an automated Python verification script asserting:
-1. **EDL Integrity**: Sequential `001..N`, `rec_out[i] == rec_in[i+1]`, `src_in < src_out <= total_src_frames`, valid `HH:MM:SS:FF` frames, and `1:1` durations.
+Before delivering, run shared independent Parakeet/verbatim ASR audit when supported (verbatim ASR for disputed spans) and automated Python verification. Speech thresholds below are diagnostic; verified intentional exceptions and pending listening must be reported, not silently cut. Assert structural invariants:
+1. **EDL Integrity**: Sequential `001..N`, `rec_out[i] == rec_in[i+1]`, `src_in < src_out <= total_src_frames`, valid `HH:MM:SS:FF` frames, and elapsed-time consistency under the shared mixed-rate contract (not equal native frame counts).
 2. **OTIO & XML Integrity**:
    - `Audio 1` (and `Audio 2` in Mode V3) has `"Audio Type": "Stereo"` with `Source Channel ID` `[0, 1]` on `Source Track ID: 0`, linked `1:1` to `Video 1` (and `Video 2`) via matching `Link Group ID`.
    - Mode V3 has `0..total_edited_frames` checkerboard continuity (`0` gaps, `0` overlaps) and `Audio 5` mapped cleanly to the VO source.

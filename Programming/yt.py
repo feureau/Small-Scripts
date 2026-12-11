@@ -1546,7 +1546,7 @@ class MainApp:
         self.upload_thumbnails_var = tk.BooleanVar(value=False)
         self.upload_thumbs_cb = ttk.Checkbutton(action_row, text="Upload Matched Thumbnails", variable=self.upload_thumbnails_var)
         self.upload_thumbs_cb.pack(side=tk.LEFT, padx=(0, 15))
-        self.pool_thumbnails_var = tk.BooleanVar(value=False)
+        self.pool_thumbnails_var = tk.BooleanVar(value=True)
         self.pool_thumbnails_cb = ttk.Checkbutton(action_row, text="Pool Thumbnails at End", variable=self.pool_thumbnails_var)
         self.pool_thumbnails_cb.pack(side=tk.LEFT, padx=(0, 15))
         ttk.Label(action_row, text="Parallel Uploads:").pack(side=tk.LEFT, padx=(0, 4))
