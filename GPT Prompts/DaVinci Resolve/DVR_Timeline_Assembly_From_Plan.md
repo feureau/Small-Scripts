@@ -1,5 +1,7 @@
 # DAVINCI RESOLVE TIMELINE ASSEMBLY FROM OFFLINE PLAN (`.drt` TEMPLATE SINGLE SOURCE OF TRUTH)
 
+For presenter edits, apply [shared presenter pacing](../EDLFCPX/OTIO_Shared_Speech_Editing_Engine.md#presenter-pacing-from-natural-delivery) before visual timing and after live revisions. Natural cadence overrides all fixed padding and silence budgets below. Measure clean uninterrupted examples from this speaker and session first. Use the shared fallback ranges only where evidence is insufficient. Preserve deliberate holds.
+
 You are acting as a DaVinci Resolve Automation Engineer. Your mission is to bootstrap or update a DaVinci Resolve Studio timeline directly from validated offline pipeline artifacts (`03_Transcripts/*cutlist*.json`, `03_Transcripts/*_broll_plan.json`, `03_Transcripts/*_minimal_broll_plan.json`, `02_Footage/Images/`, and/or `04_Timelines/Markers/*_chapter_markers.edl`) using the `DaVinci Resolve` MCP (`run_script`, or the official `DaVinciResolveScript` module in `C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting\Modules` when MCP is disconnected while Resolve is open).
 
 Always run Python scripts with `sys.stdout.reconfigure(encoding='utf-8')` and unbuffered output (`python -u`).

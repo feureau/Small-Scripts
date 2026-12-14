@@ -18665,6 +18665,8 @@
             "audio_surround_51": false,
             "audio_passthrough": true,
             "audio_delivery_target": "archival",
+            "hybrid_audio_source": "video1",
+            "hybrid_audio_mix_video2": "50",
             "sofa_file": "C:\\Users\\Feureau\\AppData\\Roaming\\mpv\\D1_48K_24bit_256tap_FIR_SOFA.sofa",
             "sofa_gain": "0",
             "sofa_normalize": true,
@@ -18879,7 +18881,7 @@
             "source_orientation_filter": "any",
             "duo_bot_orientation_filter": "any",
             "require_chapters": false,
-            "edl_suffix_filter": ""
+            "edl_suffix_filter": "-shorts,-shorts-3min"
         }
     },
     "Hybrid Duo Horz Stacked Original - Chapter Split - HDR": {
@@ -32852,6 +32854,8 @@
             "audio_surround_51": false,
             "audio_passthrough": true,
             "audio_delivery_target": "archival",
+            "hybrid_audio_source": "video1",
+            "hybrid_audio_mix_video2": "50",
             "sofa_file": "C:\\Users\\Feureau\\AppData\\Roaming\\mpv\\D1_48K_24bit_256tap_FIR_SOFA.sofa",
             "sofa_gain": "0",
             "sofa_normalize": true,
@@ -33066,7 +33070,7 @@
             "source_orientation_filter": "any",
             "duo_bot_orientation_filter": "any",
             "require_chapters": false,
-            "edl_suffix_filter": ""
+            "edl_suffix_filter": "-shorts,-shorts-3min"
         }
     },
     "Vertical Ambient Blur HD Chapter Split - HDR": {
@@ -36258,9 +36262,9 @@
             "nvenc_intermediate_all_i": true
         },
         "triggers": {
-            "video_trigger": "Always (Clean/Backup)",
-            "on_no_sub": true,
-            "on_clean_copy_if_subs": true,
+            "video_trigger": "Never",
+            "on_no_sub": false,
+            "on_clean_copy_if_subs": false,
             "on_scan_subs": false,
             "auto_detect_subs": true,
             "suffix_filter": null,

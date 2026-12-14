@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from speech_edit_engine.bridges import audit_bridges
 from speech_edit_engine.audio_utils import WINDOW_SEC, compute_rms_envelope_5ms, compute_thresholds
 from speech_edit_engine.schemas import compute_revision_fingerprint, read_json, write_json
 from speech_edit_engine.timing import map_cutlist_record_intervals, parse_rate
@@ -62,8 +63,8 @@ def refine_seams(
     cutlist_path: str | Path,
     out_cutlist_path: str | Path | None = None,
     max_coalesce_frames: int = 29,
-    pre_roll_frames: int = 4,
-    post_roll_frames: int = 4,
+    pre_roll_frames: int = 2,
+    post_roll_frames: int = 3,
     sentence_end_post_roll_frames: int = 6,
 ) -> dict[str, Any]:
     """Refine cut boundaries using 5 ms full-band RMS, coalesce <=1.20s pauses, and run 3f guard."""
@@ -88,7 +89,7 @@ def refine_seams(
     refined: list[dict[str, Any]] = []
     seam_flags: list[dict[str, Any]] = []
 
-    for ev in events:
+    for index, ev in enumerate(events):
         ev = dict(ev)
         src_id = ev["source_id"]
         fps = float(parse_rate(ev.get("src_rate", "24000/1001")))
@@ -110,7 +111,9 @@ def refine_seams(
             # Pre-roll: walk outward past leading consonant onset, then add pre_roll_frames
             min_allowed_in = (drop_before + 2) if drop_before is not None else 0
             onset_in = _walk_to_floor(rms_db, src_in, -1, 4, min_allowed_in, src_in, th_floor, fps)
-            target_in = max(min_allowed_in, onset_in - pre_roll_frames)
+            # Keep the outer recording handle separate from internal pacing.
+            lead = pre_roll_frames if index else max(4, pre_roll_frames)
+            target_in = max(min_allowed_in, onset_in - lead)
             if drop_before is not None and (src_in - drop_before) <= 12:
                 valley_in = _find_deepest_valley_frame(rms_db, min_allowed_in, src_in, fps)
                 target_in = max(target_in, valley_in)
@@ -192,6 +195,7 @@ def refine_seams(
 
     mapped = map_cutlist_record_intervals(coalesced)
     cutlist["events"] = mapped
+    cutlist["bridge_audit"] = audit_bridges(cutlist)
     cutlist["seam_refinement_flags"] = seam_flags
     cutlist["revision_fingerprint"] = compute_revision_fingerprint(cutlist)
 

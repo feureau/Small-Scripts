@@ -36,7 +36,34 @@ Read this contract before executing any linked pipeline. It supersedes conflicti
 ## 3. Acoustic seam refinement
 
 - Set the two edit edges independently on the verified raw input. At the outgoing edge, follow the last kept phoneme through its release, including quiet consonants, plurals and stops. At the incoming edge, remove excess room tone and leave a short lead before the earliest credible speech onset of the clean take. Use the full-band waveform, local 5 ms room tone, available phone alignment and the raw handles together. Inspect beyond the initial three-frame scan whenever speech may continue. A successful transcription of the word does not prove that its full sound survived.
-- Measure the actual pause across the assembled join from the outgoing release to the incoming onset. Aim for 4–6 frames at 24 fps for ordinary joins and flag pauses above 0.30 s unless the pacing is intentional. Speech integrity governs both edges. Extend a clipped tail first and reclaim excess quiet from either handle where practical. Keep intentional pauses and coalesce uninterrupted valid spans under the 1.20 s mid-take policy when no rejected material intervenes. Keep straight cuts unless another treatment is requested.
+### Presenter pacing from natural delivery
+
+The goal is a passage that sounds like one uninterrupted successful performance. This rule supersedes all fixed frame counts, padding, automatic pause shortening and silence caps in companion prompts. Keep complete speech and exclude rejected takes first. Respect protected manual edits and deliberate pauses.
+
+Before placing cuts, sample clean uninterrupted successful takes from the same speaker, language, session and delivery style. Separate continuing thoughts, clause breaks, completed sentences and subject changes. Measure from the last audible release to the next onset in milliseconds using the verified raw mic. Check both edges at normal speed when possible. Exclude retakes, distractions, recording boundaries, uncertain measurements, edited joins and deliberate holds. Never learn timing from the engine's own cuts. Save source IDs, ranges, class and measurements with project QA.
+
+Prefer nearby comparable delivery, then the wider session. Use at least five independent verified examples per class as an initial reliability check. Review outliers and split distinct delivery styles before pooling. Use the median and middle half as guidance. If the evidence is sparse or unreliable, record the reason and use these provisional ranges only for that class.
+
+| Transition | Fallback ms | Approximate frames at 24 fps |
+|---|---:|---:|
+| Continuing thought | 125–210 | 3–5 |
+| Clause | 210–290 | 5–7 |
+| Completed sentence | 330–420 | 8–10 |
+| Subject change | 420–625 | 10–15 |
+| Dramatic hold | Preserve the performance | Variable |
+
+Only the sentence fallback has a project reference. The nine approved corrections in The Forgiveness Paradox measured about 340–400 ms. Do not copy those timings into other sessions as measured evidence.
+
+For the bridge analyzer, supply verified sample arrays in cutlist `cadence_ms` keyed by `continuation`, `clause`, `sentence` or `topic`. An incoming event's `cadence_ms` supplies local examples. Set its `transition_in` from meaning and delivery using those keys or `hold`. Mark subject changes and holds explicitly. Recheck labels after coalescing. Punctuation is a provisional guess. The analyzer reads these samples and reports its basis. It cannot verify sample provenance or infer intent from punctuation. Initial trim handles are provisional.
+
+Apply this pass after take selection and again from the actual assembled timeline before timing visuals. Preserve manual edits. Prefer the complete clean restart from its first word and remove the superseded clause. Check consecutive failed attempts and both sides of every recording boundary. Keep the verified raw mono mic isolated (normally OBS Track 6). Verify the input for each source.
+
+1. Inspect at least one second on each available side of each edit, expanding until the speech is clear. Respect the audio offset and native rate. Use local room tone, 5 ms full-band energy, speech-band and high-frequency evidence and the actual words. Follow final consonants through release. Find the first clean phoneme even when ASR starts at zero. Exclude false starts, breaths mistaken for speech and rejected words. Use straight linked cuts.
+2. Judge the combined pause in context with the preceding and following sentences. Check emphasis, breathing, pitch, room tone and pace. Preserve the speaker's change of speed. Review clusters of individually acceptable cuts for cumulative rushing or repeated mechanical pauses. Prefer a clean continuous take when a splice changes the delivery.
+3. Adjust only the measured deficit or excess. Share the change across both clean handles where possible. A rushed break may need 1–2 extra frames per side at 24 fps. Reclaim excess quiet without touching speech. Never introduce a gap, repeat a breath or restore a rejected word. Recheck at normal speed. If clean handles are insufficient, try another complete take or flag for listening.
+4. From Programming/speech_edit_engine run `python -m speech_edit_engine.bridges CUTLIST.json` on the current revision, including custom assemblies. Save the JSON result with project QA. The refine-seams command also embeds `bridge_audit`. Check for one row per join and review tight, long, excess_lead, check_phoneme, uncertain and unmeasured findings against the raw handles. Compare three sensitivity estimates. Uncertain noise or quiet consonants require context before changing any cut. Resolve findings or mark listening pending. Repeat after edits.
+5. Export an indexed join reel and check reconstructed speech independently. Back up before live changes. Verify every V5/A5 pair, sync, routing, adjustment coverage, neighboring joins and zero gaps or overlaps. Refresh timings from live source offsets, regenerate captions and cue maps, then start visual work. Report separately what was measured and what was heard.
+
 - Compute all cut boundaries using tested code. LLM may request a different word/take ID or boundary search, never supply unverified frame arithmetic. Check both neighboring joins after a change, including the first and last event.
 
 ## 4. Fixed mixed-frame-rate contract

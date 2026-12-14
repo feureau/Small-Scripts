@@ -1,0 +1,20 @@
+
+{
+  "mcpServers": {
+    "renpy": {
+      "type": "stdio",
+      "command": "C:/Users/Feureau/AppData/Local/Programs/Python/Python313/python.exe",
+      "args": [
+        "-m",
+        "renpy_mcp",
+        "--sdk",
+        "F:/Program Files/renpy/renpy-8.6.2-sdk",
+        "--games-root",
+        "F:/RenPyProjects",
+        "--tiers",
+        "1,3",
+        "--verbose"
+      ]
+    }
+  }
+}
