@@ -1781,6 +1781,7 @@ def build_ytdlp_command(target_url, args, video_lang=None):
     command_list = [
         *YTDLP_PATH, 
         '--ignore-config',
+        '--force-overwrites',
         '--no-warnings', 
         '--no-colors', 
         '--newline', 
@@ -1803,8 +1804,13 @@ def build_ytdlp_command(target_url, args, video_lang=None):
     wants_comments = args.comments
 
     if wants_video:
-        # Keep a broad but compatibility-first format strategy.
-        custom_format_string = "bv*+ba/b"
+        # Avoid VP9 video (vp9 / vp09) and Opus audio while keeping safe fallbacks
+        # for formats with unknown codec metadata or sites that only serve VP9/Opus.
+        custom_format_string = (
+            "bv*[vcodec!^=?vp9][vcodec!^=?vp09]+ba[acodec!^=?opus]"
+            "/b[vcodec!^=?vp9][vcodec!^=?vp09][acodec!^=?opus]"
+            "/bv*+ba/b"
+        )
         command_list.extend([
             '-f', custom_format_string,
             '--merge-output-format', 'mp4',
@@ -1813,7 +1819,6 @@ def build_ytdlp_command(target_url, args, video_lang=None):
             '--progress',
             '--retries', '10',
             '--fragment-retries', '10',
-            '--continue',
             '--compat-options', 'no-youtube-unavailable-videos',
         ])
 

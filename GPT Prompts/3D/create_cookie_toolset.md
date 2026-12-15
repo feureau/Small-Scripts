@@ -81,7 +81,7 @@ Use the saved Anycubic Vyper ABS+ setup as the default for new cookie-tooling pr
 |---|---|
 | Print sequence and clearance | **By object**, **65 mm** extruder clearance on this Vyper preset |
 | Nozzle and layer heights | **0.4 mm** nozzle, **0.20 mm** nominal layers, **0.24 mm** first layer |
-| Brim | **Outer brim only**, **8 mm** width and **0.15 mm** brim-object gap from the saved ABS+ Adhesion preset. |
+| Brim | **Outer brim only**, **8 mm** width and **0.10 mm** brim-object gap from the saved ABS+ Adhesion preset. |
 | Raft | **0 layers**. |
 | Support | Regular support off. Support Top Z Distance is **0.20 mm**. |
 | First-layer movement | **20 mm/s** first-layer speed and **20 mm/s** first-layer infill speed |
@@ -92,7 +92,7 @@ Use the saved Anycubic Vyper ABS+ setup as the default for new cookie-tooling pr
 Resolve inherited settings and preserve the effective process values when packaging the project. When a reference project is open, use OrcaSlicer MCP get_status and get_config to read the active preset and project edits. If the bridge is unavailable, report that limitation and distinguish saved values from live settings. Check the sliced G-code or exported project to confirm settings survived packaging. Use 0.20 mm nominal layers with this preset unless the project specifies a verified override.
 
 - Set **100% infill on the embosser** as an object override. In Preview, check solid internal fill, continuous paths across the smallest raised details and blade edges, and a continuous exterior brim with clear cutter openings. If there are unfilled slivers, compare Apply gap fill Everywhere while holding other settings fixed.
-- Print a first-layer test on a clean plate. If a part lifts, check first-layer contact and drafts, then widen its brim to 10 mm. If the brim separates from the part during printing, try a 0.10 mm gap on that part. If the brim sticks to the bed, let the plate cool fully before removal.
+- Print a first-layer test on a clean plate. If a part lifts, check first-layer contact and drafts, then widen its brim to 10 mm. If the brim separates from the part during printing, try a 0.05 mm gap on that part. If the brim sticks to the bed, let the plate cool fully before removal.
 - Arrange and slice again after geometry, brim, or spacing changes. Check clearance in By object mode and split across plates if needed. Use the actual machine clearance and appropriate plate temperature if the hardware changes. Save the print project and generate G-code from the settings verified for that project.
 
 ## Deliver and verify

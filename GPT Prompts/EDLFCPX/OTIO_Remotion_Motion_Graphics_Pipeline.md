@@ -77,7 +77,11 @@ Choose the cue with the most demanding timing, compositing, or motion. Preview i
 
 Use frame-driven animation for camera moves, image reveals, traces, and typography. Give important text time to settle. Use readable source credits and transitions that follow the narration or the underlying picture. Remocn can supply a text reveal while the map, archival sequence, or diagram uses custom animation.
 
-Type-check and list the compositions. Open Remotion Studio for a full-cut review. Render representative frames from every cue, including a transition and the settled layout. Inspect a contact sheet, check text at working resolution, and test each overlay type against the underlying picture. Check transparent frames both outside a cue and around any partial-frame overlay. Fix wrapping, cropping, contrast, or timing issues before the final graphics export.
+- **Zero-spoiler progressive sub-beats:** Never show a figure, percentage breakdown, attribution, or second image on frame `0` before the speaker says it. Anchor every sub-beat to its own local `beatFrame = wordFrame - cueStart` via `<Sequence from={beatFrame} layout="none">`, and replace stock single-figure components with a custom beat-driven SVG in the same style whenever multiple spoken figures must reveal sequentially.
+- **Container sizing for partial overlays:** Full-canvas `@remocn` components render `<AbsoluteFill>` at composition dimensions and clip or collapse inside small side-panel cards (including inside `PaperWobble`'s `display: inline-block`). For partial overlays, use layout-native primitives (`PaperWobble` with `display: "block"; width: "100%"`, `Handwrite`, `InkUnderline`, `HandCount`, `CrumpleToss` with explicit `width`/`height`) or mount full-canvas components in a scaled viewport wrapper.
+- **Coordinate-targeted annotations:** Measure `ScribbleCircle`, `InkArrow`, or lens coordinates against the framed still first—never guess blind—and verify on a still after the stroke finishes. Over busy or warm archival paintings, use high-contrast luminous ink + dark `drop-shadow` (and an optional radial spotlight dim clipped strictly to the image bounds).
+
+Type-check and list the compositions. Open Remotion Studio for a full-cut review. Render multi-beat review stills (`reviewFrames[]`) from every cue—including *before* the first data reveal, each settled spoken sub-beat, transitions, and post-draw annotations. Inspect a contact sheet, check text at working resolution, and test each overlay type against the underlying picture. Check transparent frames both outside a cue and around any partial-frame overlay. Fix wrapping, cropping, contrast, or timing issues before the final graphics export.
 
 ## 4. Export one video-only ProRes file per cue
 
@@ -87,7 +91,7 @@ Render at timeline dimensions and frame rate. For transparent cues, export ProRe
 npx remotion render "<graphics-composition-id>" "<file.mov>" --frames=184-349 --codec=prores --prores-profile=4444 --pixel-format=yuva444p10le --image-format=png
 ```
 
-The example exports 166 frames starting at frame 184. Verify every file with `ffprobe` for one video stream, zero audio streams, the intended codec/profile, resolution, frame rate, and exact frame count. Check that transparency decodes correctly on alpha cues and that opaque cues fill the frame. Keep the cue filename stable once Resolve links to it. For revised media, explicitly replace or relink the affected cue and recheck its boundaries.
+The example exports 166 frames starting at frame 184. Verify every file with `ffprobe` for one video stream, zero audio streams, the intended codec/profile, resolution, frame rate, and exact frame count. Check that transparency decodes correctly on alpha cues and that opaque cues fill the frame. Keep the cue filename stable once Resolve links to it. For revised media on Windows, remove the existing clip from the timeline and Media Pool before overwriting the `.mov` (Resolve holds an OS file lock that causes `EPERM` on rename), or export a versioned file (`_v2.mov`), call `ReplaceClip`, and recheck its boundaries.
 
 ## 5. Place and verify the clips in Resolve
 

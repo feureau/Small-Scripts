@@ -3567,37 +3567,50 @@ def get_video_chapters(file_path):
         return []
 
 
-def chapter_edl_suffix(video_path, edl_path):
-    """Return only the companion suffix, or None if the stems do not match."""
+def companion_stems(video_basename, ignore_video_suffix):
+    """Try the full video name before a shared, delimiter-separated stem."""
+    yield video_basename
+    endings = [s.strip().lower() for s in (ignore_video_suffix or "").split(",") if s.strip()]
+    for ending in sorted(endings, key=len, reverse=True):
+        if video_basename.lower().endswith(ending):
+            stem = video_basename[:-len(ending)]
+            if stem and (stem[-1] in " .-_" or ending[0] in " .-_"):
+                shared = stem.rstrip(" .-_")
+                if shared:
+                    yield shared
+                    return
+
+
+def chapter_edl_suffix(video_path, edl_path, ignore_video_suffix=""):
     video_stem = os.path.splitext(os.path.basename(video_path))[0]
     edl_stem = os.path.splitext(os.path.basename(edl_path))[0]
-    if not edl_stem.casefold().startswith(video_stem.casefold()):
-        return None
-    suffix = edl_stem[len(video_stem):]
-    if suffix and suffix[0] not in "-_.":
-        return None
-    return suffix
+    for stem in companion_stems(video_stem, ignore_video_suffix):
+        if edl_stem.casefold().startswith(stem.casefold()):
+            suffix = edl_stem[len(stem):]
+            if not suffix or suffix[0] in "-_.":
+                return suffix
+    return None
 
 
-def find_chapter_edls(video_path, suffix_filter):
-    """Find companion marker EDLs by complete video stem and suffix."""
+def find_chapter_edls(video_path, suffix_filter, ignore_video_suffix=""):
+    """Prefer a video-specific EDL over a shared one for each suffix."""
     patterns = [s.strip().lower() for s in (suffix_filter or "").split(",") if s.strip()]
     if not patterns:
         return []
     directory = os.path.dirname(os.path.abspath(video_path))
-    matches = []
+    matches = {}
     for name in sorted(os.listdir(directory), key=str.casefold):
         if os.path.splitext(name)[1].lower() != ".edl":
             continue
-        suffix = chapter_edl_suffix(video_path, name)
+        suffix = chapter_edl_suffix(video_path, name, ignore_video_suffix)
         if suffix is None:
             continue
         suffix = suffix.lower()
         if "*" in patterns or suffix in patterns or (not suffix and "default" in patterns):
             path = os.path.join(directory, name)
-            if os.path.isfile(path):
-                matches.append(path)
-    return matches
+            if os.path.isfile(path) and (suffix not in matches or chapter_edl_suffix(video_path, name) is not None):
+                matches[suffix] = path
+    return list(matches.values())
 
 
 def job_display_name(job):
@@ -4834,6 +4847,7 @@ class VideoProcessorApp:
         self.trigger_exclude_suffix_var = tk.StringVar(value="")
         self.trigger_video_exclude_enable_var = tk.BooleanVar(value=False)
         self.trigger_video_exclude_var = tk.StringVar(value="")
+        self.trigger_ignore_video_suffix_var = tk.StringVar(value="")
         self.trigger_duo_top_suffix_var = tk.StringVar(value="")
         self.trigger_duo_bot_suffix_var = tk.StringVar(value="")
         self.trigger_source_hdr_filter_var = tk.StringVar(value=TRIGGER_SOURCE_HDR_FILTER_ANY)
@@ -6509,6 +6523,11 @@ class VideoProcessorApp:
         cb_autodetect = ttk.Checkbutton(row2_2a, text="Auto-detect Subtitles",
                                         variable=self.trigger_autodetect_subs_var)
         cb_autodetect.pack(side=tk.LEFT, padx=(10, 5))
+        ttk.Label(row2_2a, text="Ignore Video Suffix for Subtitle & EDL Matching:").pack(side=tk.LEFT, padx=(10, 2))
+        ignore_suffix_entry = ttk.Entry(row2_2a, textvariable=self.trigger_ignore_video_suffix_var, width=16)
+        ignore_suffix_entry.pack(side=tk.LEFT)
+        ToolTip(ignore_suffix_entry, "Comma-separated endings, e.g. horz, vert. Movie vert.mp4 can use "
+                "Movie-en.srt and Movie-shorts.edl. Video-specific files take priority.")
         row2_2b = ttk.Frame(row2)
         row2_2b.pack(fill=tk.X, pady=2)
         cb_restrict = ttk.Checkbutton(row2_2b, text="Restrict to Suffix:",
@@ -9138,7 +9157,8 @@ class VideoProcessorApp:
                     return True
         return False
 
-    def _detect_subtitles_for_video_single(self, video_path, mock_dir=None, mock_basename=None, verbose=False):
+    def _detect_subtitles_for_video_single(self, video_path, mock_dir=None, mock_basename=None, verbose=False,
+                                           ignore_video_suffix=""):
         detected_subs = []
         if video_path and os.path.exists(video_path):
             dir_name = os.path.dirname(video_path)
@@ -9148,7 +9168,7 @@ class VideoProcessorApp:
             video_basename = mock_basename
         if not dir_name or not os.path.isdir(dir_name) or not video_basename:
             return detected_subs
-        prefixes = [video_basename]
+        prefixes = list(companion_stems(video_basename, ignore_video_suffix))
         all_video_basenames = set()
         supported_exts = SUPPORTED_VIDEO_EXTS
         try:
@@ -9284,6 +9304,7 @@ class VideoProcessorApp:
 
     def _detect_subtitles_for_video(self, video_path, verbose=False, triggers=None):
         base, ext = os.path.splitext(video_path)
+        ignored = (triggers or {}).get("subtitle_ignore_video_suffix") or ""
         pairs, suffixes_top, bot_to_top = self._get_duo_pair_rules(triggers)
         suffixes_bot = list(bot_to_top.keys())
         is_paired = False
@@ -9317,7 +9338,7 @@ class VideoProcessorApp:
             bot_subs = self._detect_subtitles_for_video_single(bot_file, verbose=verbose)
             base_subs = self._detect_subtitles_for_video_single(
                 None, mock_dir=os.path.dirname(video_path),
-                mock_basename=os.path.basename(prefix), verbose=verbose)
+                mock_basename=os.path.basename(prefix), verbose=verbose, ignore_video_suffix=ignored)
             # Deduplicate by subtitle suffix (top > base > bot) so paired videos
             # don't produce duplicate jobs when both -top and -bot .srt files exist.
             combined = []
@@ -9329,7 +9350,7 @@ class VideoProcessorApp:
                     combined.append(sub)
             return combined
         else:
-            return self._detect_subtitles_for_video_single(video_path, verbose=verbose)
+            return self._detect_subtitles_for_video_single(video_path, verbose=verbose, ignore_video_suffix=ignored)
 
     def _pick_preferred_subtitle(self, detected_subs):
         if not detected_subs:
@@ -11242,6 +11263,7 @@ class VideoProcessorApp:
             self.trigger_video_exclude_enable_var.set(False)
             self.trigger_video_exclude_var.set("")
         self.trigger_duo_top_suffix_var.set(triggers.get('duo_top_suffix') or "")
+        self.trigger_ignore_video_suffix_var.set(triggers.get("subtitle_ignore_video_suffix") or "")
         self.trigger_duo_bot_suffix_var.set(triggers.get('duo_bot_suffix') or "")
         _src_filter_val = triggers.get("source_hdr_filter", "any")
         self.trigger_source_hdr_filter_var.set(
@@ -11363,6 +11385,7 @@ class VideoProcessorApp:
             "video_exclude_suffix": self.trigger_video_exclude_var.get().strip()
             if self.trigger_video_exclude_enable_var.get() else None,
             "duo_top_suffix": self.trigger_duo_top_suffix_var.get().strip() or None,
+            "subtitle_ignore_video_suffix": self.trigger_ignore_video_suffix_var.get().strip() or None,
             "duo_bot_suffix": self.trigger_duo_bot_suffix_var.get().strip() or None,
             "source_hdr_filter": TRIGGER_SOURCE_HDR_FILTER_LOOKUP.get(
                 self.trigger_source_hdr_filter_var.get(), "any"),
@@ -11611,7 +11634,7 @@ class VideoProcessorApp:
                 print(f"  [PROBE ERROR] Failed to probe video info: {e} -> defaulting to SDR")
 
             default_detected_subs = self._detect_subtitles_for_video(video_path, verbose=True)
-            _subs_cache = {("", ""): default_detected_subs}
+            _subs_cache = {("", "", ""): default_detected_subs}
             _bot_info_cache = {}
             if default_detected_subs:
                 sub_summary = ", ".join(
@@ -11724,6 +11747,7 @@ class VideoProcessorApp:
                 _duo_key = (
                     (triggers.get("duo_top_suffix") or "").strip(),
                     (triggers.get("duo_bot_suffix") or "").strip(),
+                    (triggers.get("subtitle_ignore_video_suffix") or "").strip(),
                 )
                 if _duo_key not in _subs_cache:
                     _subs_cache[_duo_key] = self._detect_subtitles_for_video(
@@ -11930,7 +11954,7 @@ class VideoProcessorApp:
                                                     display_tag, allow_auto_detect_subs))
         source = (self._resolve_to_top_sibling(video_path, triggers=triggers)
                   if options.get("orientation") == "hybrid-duo (dual source)" else video_path)
-        paths = find_chapter_edls(source, edl_filter)
+        paths = find_chapter_edls(source, edl_filter, triggers.get("subtitle_ignore_video_suffix"))
         if not paths:
             print(f"[EDL-SKIP] No matching chapter EDL for {source}: {edl_filter}")
         count = 0
@@ -12012,7 +12036,8 @@ class VideoProcessorApp:
             "preset_name": preset_name,
             "display_tag": display_tag,
             "chapter_edl_path": chapter_edl_path,
-            "chapter_edl_suffix": (chapter_edl_suffix(video_path, chapter_edl_path)
+            "chapter_edl_suffix": (chapter_edl_suffix(resolved_top, chapter_edl_path,
+                                                     triggers.get("subtitle_ignore_video_suffix"))
                                    if chapter_edl_path else None),
         }
         self._autofill_title_for_job(new_job, force=False)
@@ -12127,6 +12152,7 @@ class VideoProcessorApp:
                     self.trigger_video_exclude_var.set(v_ex_val if v_ex_val else "")
                 if hasattr(self, 'trigger_duo_top_suffix_var'):
                     self.trigger_duo_top_suffix_var.set(triggers.get('duo_top_suffix') or "")
+                self.trigger_ignore_video_suffix_var.set(triggers.get("subtitle_ignore_video_suffix") or "")
                 if hasattr(self, 'trigger_duo_bot_suffix_var'):
                     self.trigger_duo_bot_suffix_var.set(triggers.get('duo_bot_suffix') or "")
                 _src_filter_val = triggers.get("source_hdr_filter", "any")
@@ -12167,6 +12193,7 @@ class VideoProcessorApp:
                 self.trigger_video_exclude_var.set("")
             if hasattr(self, 'trigger_duo_top_suffix_var'):
                 self.trigger_duo_top_suffix_var.set("")
+            self.trigger_ignore_video_suffix_var.set("")
             if hasattr(self, 'trigger_duo_bot_suffix_var'):
                 self.trigger_duo_bot_suffix_var.set("")
             if hasattr(self, 'trigger_source_hdr_filter_var'):
