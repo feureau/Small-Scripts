@@ -115,6 +115,12 @@ def check_structural_invariants(cutlist: dict[str, Any]) -> list[dict[str, Any]]
             }
         )
 
+    if cutlist.get("timing_version", 1) >= 2:
+        from speech_edit_engine.clocks import validate_edit
+        try:
+            validate_edit(cutlist)
+        except (ValueError, KeyError) as exc:
+            hard_failures.append({"type": "invalid_timing", "detail": str(exc)})
     prev_rec_out = 0
     for idx, ev in enumerate(events):
         try:
@@ -158,7 +164,10 @@ def run_audit(
 ) -> dict[str, Any]:
     """Run structural invariants and optional Parakeet CUDA verification on reconstructed dialogue."""
     cutlist = read_json(cutlist_path)
+    from speech_edit_engine.speech_review import review
     hard_failures = check_structural_invariants(cutlist)
+    _, _, pending = review(cutlist)
+    hard_failures.extend({"type": "unresolved_speech", "event_id": r.get("take_id"), "details": r} for r in pending)
 
     findings: list[dict[str, Any]] = []
     if existing_findings_path and Path(existing_findings_path).exists():
@@ -215,6 +224,7 @@ def run_audit(
         "revision_fingerprint": cutlist.get("revision_fingerprint"),
         "hard_failure_count": len(hard_failures),
         "hard_failures": hard_failures,
+        "speech_coverage": "unverified" if not cutlist.get("speech_inventory") else ("review" if pending else "accounted"),
         "parakeet_audit": parakeet_summary,
         "listening_status": "machine_reviewed_listening_pending",
         "findings": findings,

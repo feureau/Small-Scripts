@@ -141,7 +141,7 @@ Inspect the active Programming/yt.py if a compatibility discrepancy appears. Cur
 - Use only useful tags; there is no mandatory minimum and no filler to reach a quota.
 - Platform effective tag length = sum of tag lengths + one comma between tags + two extra characters for each tag containing a space. Require the effective total to be <= 500.
 - Validate the actual sanitized values. Do not allow silent truncation or empty tags to change intended keywords.
-- The ASCII restriction can conflict with localized metadata. Preserve the correct language in titles/descriptions and report the tag limitation; do not describe stripped non-Latin tags as localized SEO.
+- The ASCII restriction can conflict with localized metadata or Latin diacritics (e.g., `Blitzø`). Preserve the proper spelling in titles and descriptions, transliterate Latin diacritics in `yt.py` tags (e.g., `Blitzo`), and report any non-Latin tag limitation rather than describing stripped non-Latin tags as localized SEO.
 - Prioritize relevant names and useful spelling variants. Do not claim that a particular tag position receives a documented ranking boost.
 - Verify that the chosen upload path actually sends tags. Do not claim prompt output fixes uploader code.
 

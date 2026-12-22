@@ -1,3 +1,5 @@
+> **Before execution, read the [shared frame-rate contract](OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
+
 # Remotion Prompt Showcase reference
 
 Use this index when designing kinetic typography, animated interview overlays, or full-frame motion graphics. It covers all 25 entries across the three public Showcase pages checked on 2026-12-04. The links open the creator's published prompt and example. Each short description gives an editorial use for the technique. [Showcase page 1](https://www.remotion.dev/prompts) · [Page 2](https://www.remotion.dev/prompts/2) · [Page 3](https://www.remotion.dev/prompts/3)

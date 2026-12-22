@@ -609,6 +609,16 @@ DEFAULT_LUT_PATH = r"F:\GitHub\Small-Scripts\LUT\5-NBCU_PQ2SDR_DL_RESOLVE17-VRT_
 DEFAULT_HDR_TO_SDR_LUT = True
 DEFAULT_HDR_EMBED_LUT = True
 DEFAULT_HDR_LUT_PATH = DEFAULT_LUT_PATH
+REMUX_SETTINGS = {
+    "remux_only": ("Remux only (MKV, no video or audio encoding)", False),
+    "remux_direct": ("Direct Injection", False),
+    "remux_lut": ("Attach HDR .cube LUT", False),
+    "remux_replace": ("Replace existing .cube attachments", True),
+    "remux_skip": ("Skip LUT-only job if identical", False),
+    "remux_subtitle": ("Add job subtitle as a soft track", False),
+    "remux_hdr": ("Write HDR mastering and light levels (MKVToolNix)", False),
+    "remux_in_place": ("Replace original MKV after verification", False),
+}
 DEFAULT_SOFA_PATH = r"C:\Users\Feureau\AppData\Roaming\mpv\D1_48K_24bit_256tap_FIR_SOFA.sofa"
 DEFAULT_SOFA_GAIN = "0.0"
 DEFAULT_SOFA_NORMALIZE = True
@@ -3996,6 +4006,10 @@ def get_job_hash(job_options, extra_data=""):
         keys_to_hash.append(f"hybrid_audio_source={audio_source}")
         if audio_source == "mix":
             keys_to_hash.append(f"hybrid_audio_mix_video2={hybrid_audio_mix_balance(job_options):g}")
+    if job_options.get("remux_only"):
+        keys_to_hash.extend(f"{key}={job_options.get(key, default)}"
+                            for key, (_, default) in REMUX_SETTINGS.items())
+        keys_to_hash.append(job_options.get("hdr_lut_file", ""))
     hash_str = "|".join(str(k) for k in keys_to_hash)
     if extra_data:
         hash_str += f"|{extra_data}"
@@ -5268,6 +5282,11 @@ class VideoProcessorApp:
         self.hdr_to_sdr_lut_var = tk.BooleanVar(value=DEFAULT_HDR_TO_SDR_LUT)
         self.hdr_to_sdr_lut_var.trace_add(
             'write', lambda *a: self._update_selected_jobs('hdr_to_sdr_lut'))
+        self.remux_vars = {}
+        for key, (_, default) in REMUX_SETTINGS.items():
+            var = tk.BooleanVar(value=default)
+            var.trace_add("write", lambda *args, k=key: self._update_selected_jobs(k))
+            self.remux_vars[key] = var
         self.hdr_embed_lut_var = tk.BooleanVar(value=DEFAULT_HDR_EMBED_LUT)
         self.hdr_embed_lut_var.trace_add(
             'write', lambda *a: self._update_selected_jobs('hdr_embed_lut'))
@@ -6059,6 +6078,56 @@ class VideoProcessorApp:
         self._update_chroma_options()
 
     def setup_output_tab(self, parent):
+        group = ttk.LabelFrame(parent, text="Processing mode", padding=6)
+        group.pack(fill=tk.X, pady=(0, 5))
+        mode = tk.StringVar(value="Encode")
+        row = ttk.Frame(group)
+        row.grid(row=0, column=0, sticky="w")
+
+        def choose_mode():
+            selected = mode.get()
+            self.remux_vars["remux_direct"].set(selected == "Direct Injection")
+            self.remux_vars["remux_only"].set(selected != "Encode")
+            if selected == "Direct Injection":
+                self.remux_vars["remux_subtitle"].set(False)
+                self.remux_vars["remux_in_place"].set(False)
+
+        for choice in ("Encode", "Remux Only", "Direct Injection"):
+            ttk.Radiobutton(row, text=choice, variable=mode, value=choice,
+                            command=choose_mode).pack(side=tk.LEFT, padx=4)
+        controls = {}
+        for key, (label, _) in REMUX_SETTINGS.items():
+            if key in ("remux_only", "remux_direct"):
+                continue
+            cb = ttk.Checkbutton(group, text=label, variable=self.remux_vars[key])
+            controls[key] = cb
+            cb.grid(row=len(controls), column=0, sticky="w")
+        path_row = ttk.Frame(group)
+        path_row.grid(row=7, column=0, sticky="ew")
+        group.columnconfigure(0, weight=1)
+        path = ttk.Entry(path_row, textvariable=self.hdr_lut_file_var)
+        path.pack(side=tk.LEFT, expand=True, fill=tk.X)
+        browse = ttk.Button(path_row, text="Browse LUT", command=self.browse_hdr_lut_file)
+        browse.pack(side=tk.LEFT)
+        note = ttk.Label(group, wraplength=560)
+        note.grid(row=8, column=0, sticky="w")
+
+        def sync_remux(*args):
+            enabled = self.remux_vars["remux_only"].get()
+            direct = enabled and self.remux_vars["remux_direct"].get()
+            mode.set("Direct Injection" if direct else "Remux Only" if enabled else "Encode")
+            note.configure(text=("Edits the original MKV directly without a backup. Requires mkvpropedit. "
+                                 "A matched EDL replaces existing chapters." if direct else
+                                 "Remux Only copies streams to MKV. A matched EDL replaces chapters. "
+                                 "Crop, effects and encoder settings are ignored." if enabled else ""))
+            for key, widget in controls.items():
+                blocked = direct and key in ("remux_subtitle", "remux_in_place")
+                widget.configure(state="normal" if enabled and not blocked else "disabled")
+            for widget in (path, browse, controls["remux_replace"], controls["remux_skip"]):
+                widget.configure(state="normal" if enabled and self.remux_vars["remux_lut"].get() else "disabled")
+        for key in ("remux_only", "remux_direct", "remux_lut"):
+            self.remux_vars[key].trace_add("write", sync_remux)
+        sync_remux()
         dest_group = ttk.LabelFrame(parent, text="Destination Location", padding=10)
         dest_group.pack(fill=tk.X, pady=(0, 5))
         loc_row = ttk.Frame(dest_group)
@@ -10917,6 +10986,7 @@ class VideoProcessorApp:
 
     def get_current_gui_options(self):
         return {
+            **{key: var.get() for key, var in self.remux_vars.items()},
             "output_mode": self.output_mode_var.get(),
             "resolution": self.resolution_var.get(), "upscale_algo": self.upscale_algo_var.get(),
             "output_format": self.output_format_var.get(), "video_codec": self.video_codec_var.get(),
@@ -11910,6 +11980,8 @@ class VideoProcessorApp:
                 if matching_subs:
                     detected_subs = matching_subs
             preferred_sub = self._pick_preferred_subtitle(detected_subs)
+            if preset["options"].get("remux_only") and not preset["options"].get("remux_subtitle"):
+                preferred_sub = None
             if preferred_sub:
                 added += self._create_job_entry(video_path, preferred_sub["path"], preset['options'],
                                        preset_name, preferred_sub["display_tag"])
@@ -12212,6 +12284,8 @@ class VideoProcessorApp:
     def update_gui_from_job_options(self, job):
         options = job['options']
         self._is_loading_job_to_gui = True
+        for key, (_, default) in REMUX_SETTINGS.items():
+            self.remux_vars[key].set(options.get(key, default))
         self.output_mode_var.set(options.get("output_mode", self.output_mode))
         self.output_mode = self.output_mode_var.get()
         self.resolution_var.set(options.get("resolution", DEFAULT_RESOLUTION))
@@ -13492,6 +13566,15 @@ class VideoProcessorApp:
     def build_ffmpeg_command_and_run(self, job, orientation):
         global CURRENT_TEMP_FILE, CURRENT_JOB_TEMP_DIR
         options = copy.deepcopy(job['options'])
+        if options.get("remux_only"):
+            if options.get("remux_direct"):
+                from vid_remux import inject
+                return inject(job, FFPROBE_CMD, get_edl_chapters)
+            from vid_remux import remux
+            base = os.path.dirname(job["video_path"]) if self.output_mode == "local" else os.getcwd()
+            parts = self._build_output_sub_paths(options, job, "original")
+            folder = os.path.join(base, *(parts or [DEFAULT_SINGLE_OUTPUT_DIR_NAME]))
+            return remux(job, folder, FFMPEG_CMD, FFPROBE_CMD, get_edl_chapters)
         chapter_edl_path = job.get("chapter_edl_path")
         if chapter_edl_path:
             options["render_by_chapters"] = True
@@ -17058,6 +17141,17 @@ class VideoProcessorApp:
         return cmd
 
     def validate_processing_settings(self):
+        remux_jobs = [j for j in self.processing_jobs if j["options"].get("remux_only")]
+        if remux_jobs:
+            from vid_remux import validate
+            try:
+                for job in remux_jobs:
+                    validate(job)
+            except (ValueError, OSError) as exc:
+                messagebox.showerror("Remux settings", str(exc))
+                return False
+            if len(remux_jobs) == len(self.processing_jobs):
+                return True
         issues = []
         warnings = []
         gui_mix = self._update_hybrid_audio_source_controls()
@@ -17217,6 +17311,8 @@ class VideoProcessorApp:
                               "youtube_stereo_eclipsa"}
         for _job in self.processing_jobs:
             _jopts = _job.get("options", {})
+            if _jopts.get("remux_only"):
+                continue
             _audio_source = hybrid_audio_source(_jopts)
             if _audio_source == "mix":
                 try:
@@ -17333,6 +17429,9 @@ class VideoProcessorApp:
         else:
             jobs_to_test = [copy.deepcopy(self.processing_jobs[0])]
         test_all_ch = bool(getattr(self, 'test_all_chapters_var', tk.BooleanVar(value=False)).get())
+        if any(j["options"].get("remux_only") for j in jobs_to_test):
+            messagebox.showinfo("Remux only", "Stream copy runs on whole files. Use Start Processing.")
+            return
         test_ch_spec = (getattr(self, 'test_chapters_spec_var', tk.StringVar(value="")).get() or "").strip()
         for job in jobs_to_test:
             job['options']['seek_duration'] = 5.0
@@ -17359,12 +17458,20 @@ class VideoProcessorApp:
         if not self.validate_processing_settings():
             return
         self.output_mode = self.output_mode_var.get()
+        # Finish all readers (including hybrid inputs) before changing any originals.
+        jobs_snapshot, edits = [], []
+        for job in copy.deepcopy(self.processing_jobs):
+            opts = job["options"]
+            if opts.get("remux_only") and (opts.get("remux_in_place") or opts.get("remux_direct")):
+                edits.append(job)
+            else:
+                jobs_snapshot.append(job)
+        jobs_snapshot.extend(edits)
         hibernate_flag = bool(self.hibernate_when_done_var.get()) or any(
             j.get('options', {}).get('hibernate_when_done', False) for j in self.processing_jobs
         )
         close_gui = self.close_gui_var.get()
         if close_gui:
-            jobs_snapshot = copy.deepcopy(self.processing_jobs)
             tracker = BatchTracker(jobs_snapshot)
             tracker.start()
             print("\n[INFO] 'Close GUI on Processing' enabled. Closing GUI and processing in console...")
@@ -17375,7 +17482,7 @@ class VideoProcessorApp:
         if hasattr(self, 'test_button'):
             self.test_button.config(state="disabled")
         threading.Thread(target=self._process_files_thread,
-                         args=(None, hibernate_flag, BatchTracker(self.processing_jobs).start()), daemon=True).start()
+                         args=(jobs_snapshot, hibernate_flag, BatchTracker(jobs_snapshot).start()), daemon=True).start()
 
     def _trigger_system_hibernate(self):
         print("\n[INFO] Hibernate requested. Hibernating system...", flush=True)

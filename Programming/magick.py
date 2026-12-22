@@ -1,7 +1,7 @@
 """###############################################################################
 Image Conversion Script - GIMP/XCF/RAW/JPG Batch Converter
 -------------------------------------------------------------------------------
-Version: 2.3.1 (2026-08-29)
+Version: 2.3.2 (2026-12-19)
 
 PURPOSE:
     This script batch-converts images of many types (including GIMP 3 `.xcf` files)
@@ -25,7 +25,7 @@ DEPENDENCIES:
 
 USAGE:
     python magick.py [-q 85] [-d 300] [-i plane] [-s] [-r 1920x1080] [-a] \
-                     [-j 1] [-t auto] [-f jpg] [--stitch horizontal|vertical] [pattern]
+                     [-dn [THRESHOLD]] [-j 1] [-t auto] [-f jpg] [--stitch horizontal|vertical] [pattern]
 
 ARGUMENTS:
     pattern: optional glob pattern (defaults to all supported image types)
@@ -37,6 +37,8 @@ ARGUMENTS:
     -i / --interlace: Interlace mode (none, line, plane, partition)
     -s / --strip: Strip metadata (EXIF, profiles)
     -a / --auto-orient: Automatically rotate images according to EXIF orientation
+    -dn [THRESHOLD]: Denoise with ImageMagick's wavelet-denoise filter (default threshold 20;
+                     0-100, higher = stronger). Applied at full resolution before resize.
     -r / --resize: Resize to WxH or percentage (e.g. 50%)
     --sampling-factor: e.g. 4:2:0
     --profile: Path to ICC color profile to apply
@@ -56,6 +58,14 @@ WHY WE USE `magick input output` INSTEAD OF `mogrify`:
 
 HISTORY:
 -------------------------------------------------------------------------------
+2026-12-19 (v2.3.2):
+    ▸ Added `-dn [THRESHOLD]` denoise option using ImageMagick's `-wavelet-denoise` filter.
+      Rationale: gives a quick classical noise cleanup for RAW/JPG conversions without
+      requiring the AI pipeline in photo.py. Threshold defaults to 20 (sweet spot for
+      typical camera noise: kills luminance noise without a plastic look); 10-15 for
+      clean files, 30-40 for high-ISO. Applied after canvas/alpha fix and BEFORE resize
+      so the downscale cleans up residual artifacts further. Off unless the flag is passed.
+
 2026-08-29 (v2.3.1):
     ▸ Fixed white border bug on two sides when converting RAW (.cr3, .cr2, .nef, etc.).
       Root cause: LibRaw/dcraw sets the image's virtual canvas ('page' geometry) to the
@@ -312,7 +322,13 @@ def main():
     parser.add_argument("-f", "--format", default=None, help="Output format extension (e.g., png, webp, tiff). Can also be specified as last positional argument (default: jpg).")
     parser.add_argument("-t", "--threads", default=DEFAULT_THREADS, help="Number of ImageMagick internal threads per process (default: auto)")
     parser.add_argument("--stitch", choices=["horizontal", "vertical"], help="Stitch all input images horizontally (+append) or vertically (-append) into a single file")
+    parser.add_argument("-dn", "--denoise", nargs="?", type=int, const=20, default=None,
+                        metavar="THRESHOLD",
+                        help="Denoise using ImageMagick wavelet-denoise (default threshold 20, range 0-100; higher = stronger)")
     args = parser.parse_args()
+
+    if args.denoise is not None and not (0 <= args.denoise <= 100):
+        parser.error("-dn THRESHOLD must be between 0 and 100")
 
     # Determine target format
     target_format = "png" if args.stitch else DEFAULT_FORMAT
@@ -379,6 +395,8 @@ def main():
     print(f"Workload: {len(input_files)} files | Target: {target_format.upper()} | Parallelism: {max_workers} Cores")
     if args.auto_orient:
         print("Option: Camera Auto-Orient active")
+    if args.denoise is not None:
+        print(f"Option: Wavelet Denoise active (threshold {args.denoise})")
     if target_format == "jp2":
         user_provided_quality = any(arg in sys.argv for arg in ["-q", "--quality"])
         if not user_provided_quality:
@@ -399,6 +417,9 @@ def main():
             magick_command.append("-auto-orient")
             
         magick_command.append("+repage")
+
+        if args.denoise is not None:
+            magick_command.extend(["-wavelet-denoise", str(args.denoise)])
 
         if target_format == "jp2":
             user_provided_quality = any(arg in sys.argv for arg in ["-q", "--quality"])
@@ -487,6 +508,10 @@ def main():
                 magick_command.extend(["-background", DEFAULT_BACKGROUND, "-flatten", "-alpha", "off", "+repage"])
             else:
                 magick_command.extend(["+repage", "-background", DEFAULT_BACKGROUND, "-alpha", "remove", "-alpha", "off"])
+
+            # Wavelet denoise at full resolution, before any resize
+            if args.denoise is not None:
+                magick_command.extend(["-wavelet-denoise", str(args.denoise)])
 
             if args.sampling_factor and target_format != "jp2":
                 magick_command.extend(["-sampling-factor", args.sampling_factor])

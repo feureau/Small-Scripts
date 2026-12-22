@@ -76,7 +76,7 @@ Execute this verification and refinement pass whenever a reference monologue exi
    - Guard mid-title colons (e.g., `Kong: Skull Island`) from hard phrase breaks when passing through `resegment_by_phrase()`, `sanitize_subtitle_segments()`, `split_long_subtitle_segments()`, and `normalize_timeline()`.
 4. **Write Final Master Deliverables:**
    - Master Word JSON: `<json_dir>/<base>_words.json` (exported via `export_word_timestamps_json()` with `aligned_with_whisperx: true`, flat `words[]`, and final `segments[]`).
-   - Subtitle deliverables in `<out_dir>`: exact identical 1-to-1 `<base>.srt` and `<base>-en.srt`.
+   - Subtitle deliverables in `<out_dir>`: exact identical 1-to-1 `<base>.srt` and `<base>-en.srt`. When paired `Horz`/`Vert` (case-insensitive) renders share identical timing, omit the `Horz`/`Vert` suffix on the shared subtitle files (`<base_without_horz_vert>.srt` and `<base_without_horz_vert>-en.srt`) so one subtitle set serves both renders.
    - Clean up any temporary extracted `.wav` scratch files.
 
 ---

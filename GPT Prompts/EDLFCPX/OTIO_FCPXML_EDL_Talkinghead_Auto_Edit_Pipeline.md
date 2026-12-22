@@ -1,3 +1,7 @@
+> **Before execution, read the [shared frame-rate contract](OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
+
+> **Required workflow** — Read the [shared Resolve interchange and speech safeguards](OTIO_Resolve_Interoperability.md) before execution. Check the final spoken CTA independently from the script. Audit all removed speech and deliver the requested presenter layer. This takes precedence over conflicting defaults below.
+
 You are acting as an elite Video Editor and Offline NLE Interchange Engineer (`Resolve_OTIO v1.0` `.otio` / CMX 3600 `.edl` / FCP7 `.xml`).
 
 For presenter edits, apply [shared presenter pacing](OTIO_Shared_Speech_Editing_Engine.md#presenter-pacing-from-natural-delivery) before visual timing and after live revisions. Natural cadence overrides all fixed padding and silence budgets below. Measure clean uninterrupted examples from this speaker and session first. Use the shared fallback ranges only where evidence is insufficient. Preserve deliberate holds.
@@ -34,7 +38,7 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
 
 ```text
 <proj_dir>/
-├── 01_Docs/              # *monologue*.txt, *-research.md, YouTube metadata
+├── 01_Docs/              # *monologue*.txt, *-research.md, YouTube metadata, prompts_used/, scripts_used/
 ├── 02_Footage/           # Pure media ONLY (drag-and-drop cleanly into Resolve Media Pool)
 │   ├── Camera/           # Raw OBS .mkv takes
 │   └── B-Roll/           # Downloaded inserts / visual receipts
@@ -45,15 +49,24 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
 │   └── Markers/          # <stem>_chapter_markers.edl
 ├── 05_GFX_Audio/         # Motion graphics, title cards, SFX, music stems
 ├── 06_Renders/           # Final exported MP4s (longform + vertical Shorts)
-└── 07_SEO/               # Titles, descriptions, metadata and other publishing assets
-    └── Thumbnails/       # Long-form and Shorts covers
+├── 07_SEO/               # Titles, descriptions, metadata and other publishing assets
+│   └── Thumbnails/       # Long-form and Shorts covers
+└── scratch/              # Project-local seam_audit.mp3, probes, intermediate WAVs
 ```
 
-> **Never create or write files into an `o/` subfolder.** *(When opening an already-populated legacy project whose raw clips live in `<proj_dir>/v/` or root, organize into `01_Docs/` + `02_Footage/Camera/` + `03_Transcripts/` first—unless the user explicitly asks to keep existing paths unchanged.)*
+> **Never create or write files into an `o/` subfolder, and never write scratch files, contact sheets, or `_pipeline_work/` folders into the parent filmmaking root.** Keep all scratch artifacts inside `<proj_dir>/scratch/` and save copies of the prompts (`<proj_dir>/01_Docs/prompts_used/`) and scripts (`<proj_dir>/01_Docs/scripts_used/`) used for the run inside the project itself. *(When opening an already-populated legacy project whose raw clips live in `<proj_dir>/v/` or root, organize into `01_Docs/` + `02_Footage/Camera/` + `03_Transcripts/` first—unless the user explicitly asks to keep existing paths unchanged.)*
 
 ---
 
 ### PHASE 0: OFFLINE SOURCE DISCOVERY, AUDIO STREAM AUDIT & SCRIPT BACKBONE
+
+0. **System Python, Canonical Engine & ASR Backend Weights Preflight (before any transcription work)**:
+   - **Use system Python (`C:\Users\Feureau\AppData\Local\Programs\Python\Python313\python.exe`)** where `torch`, `faster_whisper`, `ctranslate2`, `transformers`, `opentimelineio`, and `speech_edit_engine` are already installed — **do NOT** create local venvs or `.unsloth-packages` side-installs.
+   - Verify `import speech_edit_engine` resolves to the canonical installed repo (`F:\GitHub\Small-Scripts\Programming\speech_edit_engine`, see `ENVIRONMENT_AND_ENGINE.md`). **Never** build a stripped-down duplicate engine under `D:\Programming\`.
+   - Set `HF_HOME=F:\Program Files\AI\hf_cache` and `HF_HUB_OFFLINE=1` (`local_files_only=True`) so models load from the existing system cache and **never** re-download into `D:\Filmmaking\.cache`.
+   - Verify that **every** ASR backend the pipeline may invoke has its weights cached and loads offline *before* Phase 1 begins: the production baseline (Faster Whisper) **and** the independent verification model (Parakeet TDT v3). Check the configured `HF_HOME` cache directory for each model repository and run a `local_files_only=True` load smoke test (processor + model) for each.
+   - If a backend's weights are missing and no network is available, **declare it unavailable up front** and record which pipeline stages will run degraded (e.g., "Parakeet verification pending — acoustic-only verification"). Never discover a missing weight mid-pipeline, and never present a deliverable as fully verified when the verification backend could not run.
+   - Record the result (model ID, cache path, load status, device) in the project QA notes alongside the probe manifest.
 
 1. **Discover Source Clips, Raw Sidecar `.srt`s & Reference Script (`<proj_dir>`)**:
    - Inspect `<proj_dir>/02_Footage/Camera/` (falling back to `<proj_dir>/v/` or `<proj_dir>` if legacy) for chronological raw video files (`*.mkv`, `*.mp4`, ordered by `YYYY-MM-DD_HH-MM-SS-Rec` timestamp or creation order).
@@ -62,11 +75,11 @@ Organize project folders cleanly **before** probing or compiling paths so `.otio
    - **Improv & On-Camera Rewrite Protection Rule**: Treat `* - monologue.txt` as a **narrative backbone and retake-detection map, NEVER as a rigid verbatim filter**. Keep 100% of fluent spontaneous riffing, jokes, and on-camera rewordings; only prune aborted false starts, stumbles, and earlier takes of restarted lines.
 
 2. **Probe Exact Video Frame Rate & Packet Count (`ffprobe`)**:
-   - Never assume integer `24.0` fps on raw OBS `.mkv` recordings—they often record at **`24000/1001` (`23.976` fps)** while target timelines and B-roll `.mp4` libraries run at **`24.000` fps**:
+   - Probe each OBS and library source independently and bind the approved timeline rate R before mapping cuts.
      ```bash
-     ffprobe -v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets,r_frame_rate,width,height -show_entries format=duration "<clip>"
+     ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames,r_frame_rate,width,height -show_entries format=duration "<clip>"
      ```
-   - Record each source clip's exact `src_fps` (`24000/1001` vs `24.0`), `total_src_frames` (`nb_read_packets`), and `ntsc_flag` (`"TRUE"` for `23.976`, `"FALSE"` for `24.000`).
+   - Record each source clip's exact `src_fps` (`24000/1001` vs `24.0`), `total_src_frames` (`nb_read_frames`), and `ntsc_flag` (`"TRUE"` for `23.976`, `"FALSE"` for `24.000`).
 
 3. **Probe OBS audio streams and select the project routing.**
    - Record each stream's channel count and the selected vocal channel. Convert to a one-based embedded index as `1 + preceding stream channel counts + zero-based channel within the stream`. Write the actual zero-based stream/channel selection for OTIO and the verified physical index for Resolve.
@@ -144,7 +157,7 @@ Apply this review to Mode A and to the camera edit used by Mode B.
    - Keep fluent unscripted improv and the outro by default; preserve unique material unless explicitly instructed otherwise.
 
 2. **Tight Jump-Cut Seam Pacing, Natural Mid-Take Preservation, Valley-Seeking Padding & Seam/Full Audio Audit**:
-   - **Natural Mid-Take Pause Preservation (`<= 1.2s`)**: Coalesce adjacent kept chunks when raw silence between them is **`<= 29 frames` (`<= 1.20s` at `24 fps`)**—provided **zero** dropped retakes, stumbles, or ghost-speech bursts sit between them—so natural mid-take pauses stay intact without micro-cuts. Only split/trim internal pauses exceeding **`1.20s` (`> 29 frames`)**, and focus trimming aggressively on **cut seams** where dead air sits between takes.
+   - **Natural Mid-Take Pause Preservation (`<= 1.2s`, overridden by tighter project pacing):** Coalesce adjacent kept chunks when raw silence between them is **`<= 29 frames` (`<= 1.20s` at `24 fps`)**—provided **zero** dropped retakes, stumbles, or ghost-speech bursts sit between them—so natural mid-take pauses stay intact without micro-cuts. However, per [shared presenter pacing](OTIO_Shared_Speech_Editing_Engine.md#presenter-pacing-from-natural-delivery), measured speaker cadence or a tighter project pause cap (e.g. `0.65 s`) supersedes `1.20 s` when tighter pacing is requested, and internal pause detection **must cross-check ASR word gaps against 5 ms RMS** so brief breaths or mic clicks do not mask multi-second dead air. Focus trimming aggressively on **cut seams** where dead air sits between takes.
    - Apply [shared presenter pacing](OTIO_Shared_Speech_Editing_Engine.md#presenter-pacing-from-natural-delivery) at every join. Check both rushed cuts and excess silence.
      - Set both edges from verified acoustic onsets and releases before adding padding. Trim excess head and tail room tone against the combined pause budget. When a release needs more room, recover the time from actual silence, including at the next clip head. Preserve the first clean incoming sound and the full outgoing word.
      - When a kept chunk borders a dropped take, inspect the local full-band signal to find the gap between the last kept release and the next rejected onset, or between the rejected release and the next kept onset. Preserve the whole clean sound and verify rejected speech remains outside the cut. Review uncertain boundaries in playback.
@@ -156,7 +169,7 @@ Apply this review to Mode A and to the camera edit used by Mode B.
      - **Spoken-Slip Callout (No Franken-Splicing)**: During end-to-end audio listening, log any fluent on-camera word inversion or accidental flip (e.g., saying `"did reject"` instead of `"didn't reject"`) with exact source `.mkv` timestamp and edited timeline `MM:SS` in a dedicated **`Spoken Slips / Optional Re-Record Callouts`** section of `edit_report.md`—without Franken-splicing syllables—so the creator can decide whether to spot-fix or re-record.
    - Output:
      - Human-readable cut report (`<proj_dir>/04_Timelines/Assembly/edit_report.md`) listing every kept event (`src_in..src_out`, `rec_in..rec_out`, text), every dropped retake/stumble, and any spoken-slip callouts, plus `<proj_dir>/03_Transcripts/<stem>_cutlist.json`.
-     - **`[MY EDIT SRT]`** (`<proj_dir>/03_Transcripts/<stem>_edited_timeline.srt`) formatted cleanly at timeline `00:00:00,000 --> end` using target timeline FPS (`24.000 fps`).
+     - **`[MY EDIT SRT]`** (`<proj_dir>/03_Transcripts/<stem>_edited_timeline.srt`) formatted cleanly at timeline `00:00:00,000 --> end` using target timeline FPS (R).
 
 ---
 
@@ -179,27 +192,31 @@ Follow the **`v7` Clause-Safe, Bleed-Verified Spotting Rules** (matching `OTIO_F
    - Whenever building directly inside DaVinci Resolve Studio (`.drt` template import, post-activation `TargetDir`, dynamic `embedded_audio_channels` `SetAudioMapping` with `0` commentary spill, batching, markers, verification, and save), delegate cleanly to **`DaVinci Resolve/DVR_Timeline_Assembly_From_Plan.md`** (**Mode 1 — Full Checkerboard B-Roll** on both `-top` and `-bot`, or **Mode 3 — Monologue-Only A-Roll** with Camera enabled).
 4. **Deliverables & `00:00:00:00`-Based Marker EDLs**:
    - Write the 5-column Markdown spotting sheet (`<proj_dir>/04_Timelines/B-Roll/<stem>_broll_spotting_sheet.md`) with tags `[Pure B-Roll]`, `[Visual Receipt]`, `[Optional Audio Punch-In]`, and `[Split-Screen / Juxtaposition]`.
-   - Read and follow [the SEO Shorts chapter-marker prompt](../SEO/EDL_Shorts_Chapter_Markers.md) in timeline mode to emit chapter markers (`<proj_dir>/04_Timelines/Markers/<stem>_chapter_markers.edl`) using **`00:00:00:00`-based timecodes** matching `.otio` and `1. Assembly 24p HDR.drt` (`start=0`). **Conditional Closing `Outro` Rule:** Inspect the final `~25s` of `[MY EDIT SRT]` (and whether spoken audio continues past the final sentence of `* - monologue.txt`) for a spoken CTA/sign-off (`"thanks for watching"`, `"that's it for today"`, `"make sure to subscribe"`, `"see you in the next video"`, `"let me know in the comments"`, sponsor/membership plug); **if detected**, emit a closing **`Outro`** marker snapped cleanly to that CTA's Mode B cut boundary (`rec_in`); **if absent**, never fabricate a dummy `Outro` chapter on the final essay line or last frame—end cleanly on the last content chapter. When inserting markers into Resolve via script, compute `tc_offset` dynamically against `tl.GetStartFrame()` (`-86400` if `markers[0][0] >= 86400 and tl.GetStartFrame() == 0`) so both hour-0 and hour-1 timelines snap with `unsnapped=[]`.
+   - Read and follow [the SEO Shorts chapter-marker prompt](../SEO/EDL_Shorts_Chapter_Markers.md) in timeline mode to emit chapter markers (`<proj_dir>/04_Timelines/Markers/<stem>_chapter_markers.edl`) using **`00:00:00:00`-based timecodes** matching `.otio` and `1. Assembly <rate> <HDR-or-SDR>.drt` (`start=0`). **Conditional Closing `Outro` Rule:** Inspect the final `~25s` of `[MY EDIT SRT]` (and whether spoken audio continues past the final sentence of `* - monologue.txt`) for a spoken CTA/sign-off (`"thanks for watching"`, `"that's it for today"`, `"make sure to subscribe"`, `"see you in the next video"`, `"let me know in the comments"`, sponsor/membership plug); **if detected**, emit a closing **`Outro`** marker snapped cleanly to that CTA's Mode B cut boundary (`rec_in`); **if absent**, never fabricate a dummy `Outro` chapter on the final essay line or last frame—end cleanly on the last content chapter. When inserting markers into Resolve via script, compute `tc_offset` dynamically against `tl.GetStartFrame()` (convert using known source and target origins) so both hour-0 and hour-1 timelines snap with `unsnapped=[]`.
 
 ---
 
 ### PHASE 4: REQUESTED INTERCHANGE EXPORTS (`.otio`, `.edl` & FCP7 `xmeml v5` `.xml`)
 
+> **Canonical cutlist rule (no hand edits):** Any change to a cutlist — retimes, removals, text fixes — MUST flow through engine commands (`apply-decisions`, `refine-seams`, or `rewrite-cutlist`) that recompute record intervals and the revision fingerprint. Never hand-edit `rec_in`/`rec_out` or any cutlist field in a text editor or ad-hoc script; exporters reject cutlists whose record fields disagree with the canonical record-rate clock.
+>
+> **Export gate:** An export is not complete until `verify-export` (read-back of the written `.otio`/`.edl`/`.xml` against the cutlist, including media availability) passes. `export` runs this gate automatically and fails loudly; run `verify-export` again manually after any out-of-band change.
+
 Run format-specific compilation only for the requested handoff or archive. For direct Resolve delivery, assemble the validated canonical plan and apply the live readback checks.
 
-1. **Frame-Rate & Timecode Precision (`23.976` Source $\rightarrow$ `24.000` Timeline)**:
-   - Fixed target timeline frame rate is **`24.000 fps`** (`rate: 24.0` in OTIO; `<timebase>24</timebase>`, `<ntsc>FALSE</ntsc>`, NDF start `01:00:00:00` = frame `86400` in XML/EDL).
+1. **Frame-Rate & Timecode Precision (S to R)**
+   - Bind the sequence to R. Encode nominal timebase and fractional flag per format. Use verified sequence origin, DF mode and source TC.
    - Compute source `in`/`out` frames using each source file's exact `src_fps` (`round(sec * 24000 / 1001)` for `23.976` MKVs, `round(sec * 24)` for `24.000` B-roll MP4s) so long takes never drift.
    - Derive destination frames from elapsed source time at native speed using the shared rational timing contract. Never equate native and record frame counts at different rates.
 
 2. **CMX 3600 `.edl` Export (`<proj_dir>/04_Timelines/Assembly/<stem>.edl`)**:
    - Emit `TITLE:` and `FCM: NON-DROP FRAME`.
-   - Use sequential 3-digit event numbers (`001..N`), `AX` reel ID, `B` (Video + Audio) track code, `C` straight cut (or `D 006` if dissolves are requested), `00:00:00:00`-based source TC (`frames_to_tc(frame, 24)`), `01:00:00:00`-based continuous record TC, plus `* FROM CLIP NAME:` and `* SOURCE FILE:` comment lines.
+   - Use sequential 3-digit event numbers (`001..N`), `AX` reel ID, `B` (Video + Audio) track code, `C` straight cut (or `D 006` if dissolves are requested), `00:00:00:00`-based source TC (`frames_to_tc(frame, R)`), `01:00:00:00`-based continuous record TC, plus `* FROM CLIP NAME:` and `* SOURCE FILE:` comment lines.
 
 3. **Requested OpenTimelineIO export (Resolve_OTIO v1.0).** Use `04_Timelines/Assembly/<stem>.otio` for Mode A or `04_Timelines/B-Roll/<stem>_broll.otio` for Mode B.
    - For an interchange handoff to Resolve, use native `Resolve_OTIO v1.0` to carry channel mapping, links and track visibility. Prefer it over FCP7 XML for multichannel sources and OBS channel mapping.
    - **Track & Channel Schema (`Resolve_OTIO`)**:
-     - Root: `"OTIO_SCHEMA": "Timeline.1"`, `"metadata": {"Resolve_OTIO": {"Resolve OTIO Meta Version": "1.0"}}`, `"global_start_time": RationalTime(0.0, 24.0)`.
+     - Root: `"OTIO_SCHEMA": "Timeline.1"`, `"metadata": {"Resolve_OTIO": {"Resolve OTIO Meta Version": "1.0"}}`, `"global_start_time": RationalTime(0.0, float(R))`.
      - `ExternalReference.1`: set `"target_url"` to the exact Windows path, `"available_range"` duration/rate (`24000.0/1001.0` for `23.976` OBS MKVs; `24.0` for `24.000` MP4s), and encode `Clip.2` `"source_range"` using correctly converted elapsed time in the tested Resolve adapter convention, not native frame values relabeled at 24.
      - Insert explicit `"Gap.1"` items whenever a track has non-contiguous checkerboard cuts (`rec_in > cursor`). Assign matching `"Link Group ID"` ints across linked `Video` and `Audio` `Clip.2` items.
      - **Mode A Track Layout (`<stem>.otio`: `V1`, `A1–A6`)**:
@@ -224,12 +241,14 @@ Run format-specific compilation only for the requested handoff or archive. For d
 
 ### PHASE 5: OFFLINE VALIDATION GATE & IMPORT INSTRUCTIONS
 
+0. **Verification-Status Block (always present)**: `edit_report.md` carries a `## Verification Status` block regenerated from the cutlist `verification` key on every export: which independent ASR actually ran (e.g., Parakeet TDT v3), what was verified, and what was skipped with reasons marked PENDING. A deliverable whose verification block shows pending items is reported to the user as such — never as final.
+
 Verify the canonical plan and apply format-specific checks to the interchange files produced:
-1. **EDL & Marker Integrity**: Valid CMX 3600 syntax, sequential `001..N`, `rec_out[i] == rec_in[i+1]`, `src_in < src_out <= total_src_frames`, valid `HH:MM:SS:FF` frames (`< 24`), elapsed-time consistency under the shared mixed-rate contract (not equal native frame counts), and (when chapter markers exist) `00:00:00:00`-based `<stem>_chapter_markers.edl` whose cut frames snap cleanly (`unsnapped == []`). Conditionally verify the closing **`Outro`** marker: if a CTA/sign-off is detected in the last `~25s` of `[MY EDIT SRT]` (or after the final script sentence), assert the final marker is an `Outro` marker snapped to its cut boundary; if none exists, explicitly print `Outro CTA: none detected (no Outro marker expected)` (never fail for omitting a non-existent outro).
+1. **EDL & Marker Integrity**: Valid CMX 3600 syntax, sequential `001..N`, `rec_out[i] == rec_in[i+1]`, `src_in < src_out <= total_src_frames`, valid `HH:MM:SS:FF` frames (`< nominal(R)`), elapsed-time consistency under the shared mixed-rate contract (not equal native frame counts), and (when chapter markers exist) `00:00:00:00`-based `<stem>_chapter_markers.edl` whose cut frames snap cleanly (`unsnapped == []`). Conditionally verify the closing **`Outro`** marker: if a CTA/sign-off is detected in the last `~25s` of `[MY EDIT SRT]` (or after the final script sentence), assert the final marker is an `Outro` marker snapped to its cut boundary; if none exists, explicitly print `Outro CTA: none detected (no Outro marker expected)` (never fail for omitting a non-existent outro).
 2. **OTIO, Credit-Ceiling & XML Integrity**:
    - Verify the selected dialogue channels, existing media paths and source bounds. For Mode B, verify that real source footage alone alternates on V1/V2 for every frame, audio matches A1/A2 source and record ranges, slides occupy V3, and V5 camera is disabled. Respect the source credit ceilings.
    - Verify XML track flags, probed channel counts, selected embedded indices, symmetric links, and valid media paths.
-   - When Resolve assembly is requested, verify the canonical plan and read back the actual conform. Validate any interchange export that was requested. For Mode B, follow the [full checkerboard Resolve delivery](../DaVinci%20Resolve/DVR_Timeline_Assembly_From_Plan.md#full-checkerboard-resolve-delivery) for the saved `-top` and `-bot` pair. Carry the approved monologue trims, verified input routing, and identical linked V1/V2–A1/A2 checkerboard into both. Preserve the imported `1. Assembly 24p HDR` track settings and Fairlight mixer on both timelines. Keep offline source-channel mapping separate from the destination track format. Match clip source and record ranges, linked audio, track placement and the exact final frame.
+   - When Resolve assembly is requested, verify the canonical plan and read back the actual conform. Validate any interchange export that was requested. For Mode B, follow the [full checkerboard Resolve delivery](../DaVinci%20Resolve/DVR_Timeline_Assembly_From_Plan.md#full-checkerboard-resolve-delivery) for the saved `-top` and `-bot` pair. Carry the approved monologue trims, verified input routing, and identical linked V1/V2–A1/A2 checkerboard into both. Preserve the imported `1. Assembly <rate> <HDR-or-SDR>` track settings and Fairlight mixer on both timelines. Keep offline source-channel mapping separate from the destination track format. Match clip source and record ranges, linked audio, track placement and the exact final frame.
 3. **Anti-Retake, Acoustic-Transcript Invariant, Seam-Silence & Script-Recall Gate (Investigate Every Flag)**:
    - Use these thresholds to locate passages for inspection, not as automatic speech deletion criteria. Verified intentional exceptions are allowed; unresolved findings must be reported. Record the outcome of every flagged passage in the monologue review above.
    - **Stretched-word diagnostic**: No kept event in `cutlist.json` contains a word with `word_dur > 1.25s` (or `> 0.90s` on `<= 4`-char function words).
@@ -240,6 +259,6 @@ Verify the canonical plan and apply format-specific checks to the interchange fi
    - **Sentence-by-Sentence Script Comparison**: Flag sentences below 75% content-word recall. Check clause continuity and meaningful omissions even above that threshold. Compare against independently decoded edited audio. Captions generated from the cutlist are a deliverable and cannot verify the speech carried by that cutlist.
 
 For an offline interchange handoff, include the applicable **DaVinci Resolve Import Instructions**:
-1. Set Project Settings $\rightarrow$ Master Settings to **`1920x1080` / `24` fps** (matching timeline rate).
+1. Set Project Settings $\rightarrow$ Master Settings to **`1920x1080` / `R` fps** (matching timeline rate).
 2. **File $\rightarrow$ Import $\rightarrow$ Timeline...** (`Ctrl+Shift+I`) $\rightarrow$ select **`04_Timelines/Assembly/<stem>.otio`** (Mode A) or **`04_Timelines/B-Roll/<stem>_broll.otio`** (Mode B) with *"Automatically import source clips into media pool"* checked (or select `.edl` with *Conform Options $\rightarrow$ Assist using reel names from Source clip filename* for single-track conforms).
 3. Check the selected vocal inputs in Fairlight. In Mode B, toggle V5 for presenter cut-ins and V3 for slides.

@@ -76,7 +76,9 @@ photo.py input\\**\\* -m tif --skip-rt -d
 ## Inference Behavior
 - `-d` uses Restormer-real_denoising with tuned defaults: `--denoise-mode full`.
 - `-i MODEL` runs the same inference pipeline with the selected model.
-- Checkpoints are loaded from `F:\\AI\\Inference\\NAFNet` and `F:\\AI\\Inference\\Restormer`.
+- Checkpoints are loaded from `F:\\AI\\Inference\\NAFNet` and `F:\\Program Files\\AI\\models` (Restormer);
+  `restormer_arch.py` must sit next to the Restormer `.pth` files.
+- DualDn repo (code + `DualDn_Big.pth`) lives in `F:\\Program Files\\AI\\models\\DualDn`.
 - `DualDn-Big` runs through DualDn's native Real_captured inference flow and returns an sRGB output image.
 - Full-frame inference is the preferred path — Restormer's channel-wise attention works best on the whole image.
 - `--denoise-mode auto` attempts full-frame on CUDA if within calibrated limits, otherwise tiles.
@@ -120,6 +122,10 @@ DENOISE_CACHE = os.path.join(SCRIPT_DIR, "denoise_cache.json")
 PP3_DIR = SCRIPT_DIR / "pp3"
 DEFAULT_PP3_PROFILE = PP3_DIR / "auto_film.pp3"
 PP3_MODE_SIDECAR = "__USE_RAW_SIDECAR_PP3__"
+PP3_MODE_AUTO_ISO = "__AUTO_ISO__"
+# When True and no explicit --pp3 profile is chosen, pick an a7S_* denoise
+# profile per-file based on the shot's EXIF ISO (med/clean/strong bands).
+AUTO_RT_PROFILE = True
 CALIBRATE_ASPECT = "3:2"
 CALIBRATE_MAX_MP = 200
 LUT_DIR = os.path.join(SCRIPT_DIR, "LUT")
@@ -132,9 +138,10 @@ RASTER_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp'}
 SUPPORTED_INPUT_EXTENSIONS = RAW_EXTENSIONS | RASTER_EXTENSIONS
 DEFAULT_INFERENCE_MODEL = "Restormer-real_denoising"
 INFERENCE_ROOT = r"F:\AI\Inference"
+MODEL_ROOT = r"F:\Program Files\AI\models"
 NAFNET_DIR = os.path.join(INFERENCE_ROOT, "NAFNet")
-RESTORMER_DIR = os.path.join(INFERENCE_ROOT, "Restormer")
-DUALDN_DIR = os.path.join(INFERENCE_ROOT, "DualDn")
+RESTORMER_DIR = MODEL_ROOT  # Restormer checkpoints + restormer_arch.py live here
+DUALDN_DIR = os.path.join(MODEL_ROOT, "DualDn")  # cloned repo: code + pretrained_model/
 DUALDN_OUTPUT_DIR = os.path.join(DUALDN_DIR, "_output")
 INFERENCE_MODELS = {
     "NAFNet-SIDD": {
@@ -341,11 +348,25 @@ def _find_dualdn_script(override_path=None):
             return p
     return None
 
+def _find_exiftool():
+    """Locate exiftool: PATH first, then bundled cr2hdr-win/ next to this script."""
+    import shutil
+    on_path = shutil.which("exiftool")
+    if on_path:
+        return on_path
+    bundled = SCRIPT_DIR / "cr2hdr-win" / "exiftool.exe"
+    if bundled.exists():
+        return str(bundled)
+    return None
+
 def _read_exif_tags(raw_path, *tags):
     """Read one or more EXIF tags from a RAW file via exiftool. Returns a dict."""
+    exiftool = _find_exiftool()
+    if not exiftool:
+        return {}
     try:
         res = subprocess.run(
-            ["exiftool", "-j"] + [f"-{t}" for t in tags] + [raw_path],
+            [exiftool, "-j"] + [f"-{t}" for t in tags] + [raw_path],
             capture_output=True, text=True,
         )
         if res.returncode != 0 or not res.stdout.strip():
@@ -356,6 +377,87 @@ def _read_exif_tags(raw_path, *tags):
         return payload[0]
     except Exception:
         return {}
+
+# --- ISO-based RawTherapee profile auto-selection -------------------------
+# Maps a shot's ISO to one of the a7S denoise profiles by intensity.
+ISO_PROFILE_BANDS = [
+    (0,     3200,  "a7s_med.pp3"),      # low/mid ISO: gentle denoise
+    (3200,  12800, "a7s_clean.pp3"),   # mid-high ISO: balanced denoise
+    (12800, 10**9, "a7s_strong.pp3"),  # very high ISO: aggressive denoise
+]
+
+def _iso_to_rt_profile(iso):
+    """Return the pp3 filename matching an ISO value, or None if no match."""
+    if iso is None:
+        return None
+    try:
+        iso = float(iso)
+    except (TypeError, ValueError):
+        return None
+    for lo, hi, name in ISO_PROFILE_BANDS:
+        if lo <= iso < hi:
+            return name
+    return None
+
+def _get_shot_iso(raw_path):
+    """Read ISO from a RAW file via exiftool. Returns int or None."""
+    exif = _read_exif_tags(raw_path, "ISO", "ISOSpeedRatings", "SonyISO")
+    for key in ("ISO", "ISOSpeedRatings", "SonyISO"):
+        val = exif.get(key)
+        if val:
+            try:
+                return int(str(val).split()[0])
+            except (ValueError, IndexError):
+                continue
+    return None
+
+def _detect_slog2(raw_path):
+    """Return True if the RAW file was shot with a Sony S-Log picture profile."""
+    exif = _read_exif_tags(raw_path, "PictureProfile", "CreativeStyle")
+    pp = str(exif.get("PictureProfile", "")).lower()
+    cs = str(exif.get("CreativeStyle", "")).lower()
+    return ("s-log" in pp) or ("slog" in pp) or ("s-log" in cs)
+
+def _select_rt_profile_for_file(photo, selected_pp3, default_pp3):
+    """
+    Decide which RawTherapee profile to use for one RAW file.
+
+    Priority:
+      1. Sidecar mode  -> per-file sidecar .pp3 (fallback to default).
+      2. Explicit --pp3 choice -> that profile (S-Log2 shots get a7s_normal).
+      3. Auto mode     -> ISO-based a7S_* profile from EXIF ISO; S-Log2 shots
+                          are upgraded to a7s_normal (normal contrast) so the
+                          flat film look is not applied on top of log data.
+      4. Otherwise     -> the globally selected/default profile.
+
+    Returns (profile_path_or_None, note_string).
+    """
+    slog2 = _detect_slog2(photo)
+
+    if selected_pp3 == PP3_MODE_SIDECAR:
+        sidecar_pp3 = Path(str(photo) + ".pp3")
+        if sidecar_pp3.exists():
+            return str(sidecar_pp3), f"sidecar {sidecar_pp3.name}"
+        fb = Path(default_pp3).name if default_pp3 else "RawTherapee defaults"
+        return default_pp3, f"sidecar missing, fallback {fb}"
+
+    # S-Log2 detected: prefer the normal-contrast profile unless the user
+    # explicitly picked one (sidecar handled above; explicit choice respected
+    # only when it is not the flat film default).
+    normal_pp3 = PP3_DIR / "a7s_normal.pp3"
+    if slog2 and normal_pp3.exists():
+        if selected_pp3 in (None, "", default_pp3, PP3_MODE_AUTO_ISO):
+            return str(normal_pp3), "S-Log2 detected -> a7s_normal (normal contrast)"
+
+    # Auto mode: pick an a7S_* denoise profile by ISO when none was chosen.
+    if AUTO_RT_PROFILE and selected_pp3 in (None, "", PP3_MODE_AUTO_ISO):
+        iso = _get_shot_iso(photo)
+        name = _iso_to_rt_profile(iso)
+        if name:
+            candidate = PP3_DIR / name
+            if candidate.exists():
+                return str(candidate), f"auto ISO {iso} -> {name}"
+    return selected_pp3, None
 
 def _iso_to_dualdn_noise_level(iso):
     """
@@ -1588,6 +1690,7 @@ def select_profile(profile_dir=PP3_DIR, default_profile=None):
     print("\n--- Available PP3 Profiles ---")
     print(f"Folder: {profile_dir}")
     print(f"0: [Use default: {default_label}]")
+    print("A: [ISO auto-select: a7s_med / a7s_clean / a7s_strong by EXIF ISO]")
     sidecar_choice = len(pp3_files) + 1
     print(f"{sidecar_choice}: [Use RAW sidecar (*.ext.pp3), fallback default]")
     for i, p in enumerate(pp3_files, 1):
@@ -1595,14 +1698,18 @@ def select_profile(profile_dir=PP3_DIR, default_profile=None):
 
     while True:
         try:
-            choice = int(input("\nSelect a profile number: "))
-            if choice == 0:
+            choice = input("\nSelect a profile (0/A/number): ").strip()
+            if choice == "0":
                 return str(default_path) if default_exists else None
-            if choice == sidecar_choice:
-                return PP3_MODE_SIDECAR
-            if 1 <= choice <= len(pp3_files):
-                return str(pp3_files[choice - 1])
-        except ValueError:
+            if choice.upper() == "A":
+                return PP3_MODE_AUTO_ISO
+            if choice.isdigit():
+                choice = int(choice)
+                if choice == sidecar_choice:
+                    return PP3_MODE_SIDECAR
+                if 1 <= choice <= len(pp3_files):
+                    return str(pp3_files[choice - 1])
+        except (ValueError, EOFError):
             pass
         print("Invalid choice. Try again.")
 
@@ -1626,7 +1733,8 @@ def main():
     parser.add_argument("--dualdn-cmd", default=None, help="Optional DualDn command template with placeholders: {python} {script} {weights} {input} {output_dir}")
     parser.add_argument("--lut", "-l", nargs="?", const="__PROMPT__", help="Prompt for LUT selection or pass a .cube path")
     parser.add_argument("--no-lut", action="store_true", help="Skip LUT application.")
-    parser.add_argument("--pp3", action="store_true", help="Prompt to choose a .pp3 profile from pp3/ (includes sidecar mode; default RAW profile is pp3/auto_film.pp3 if present)")
+    parser.add_argument("--pp3", action="store_true", help="Prompt to choose a .pp3 profile from pp3/ (includes sidecar + ISO-auto modes; default RAW profile is pp3/auto_film.pp3 if present)")
+    parser.add_argument("--iso-auto-profile", action="store_true", help="Skip the profile prompt and auto-select an a7S_* denoise profile per RAW file from its EXIF ISO (med/clean/strong).")
     parser.add_argument("-k", "--keep", action="store_true", help="Keep every intermediate stage with a unique stage suffix")
     parser.add_argument("--skip-rt", action="store_true", help="Skip RawTherapee stage (RAW files will be skipped).")
     
@@ -1738,13 +1846,17 @@ def main():
         except Exception as e:
             print(f"❌ {e}")
             return
-        if args.pp3:
+        if args.iso_auto_profile:
+            selected_pp3 = PP3_MODE_AUTO_ISO
+        elif args.pp3:
             selected_pp3 = select_profile(profile_dir=PP3_DIR, default_profile=default_pp3)
         else:
             selected_pp3 = default_pp3
         if selected_pp3 == PP3_MODE_SIDECAR:
             fallback_label = Path(default_pp3).name if default_pp3 else "RawTherapee defaults"
             print(f"🎨 Using PP3 Mode: RAW sidecar (*.ext.pp3), fallback={fallback_label}")
+        elif selected_pp3 == PP3_MODE_AUTO_ISO:
+            print("🎨 Using PP3 Mode: ISO auto-select (a7s_med / a7s_clean / a7s_strong)")
         elif selected_pp3:
             print(f"🎨 Using PP3 Profile: {Path(selected_pp3).name}")
         else:
@@ -1810,18 +1922,10 @@ def main():
                 if args.keep:
                     out_file = _rename_with_stage(out_file, f"infer_{selected_model.lower()}")
             else:
-                profile_for_file = selected_pp3
-                if selected_pp3 == PP3_MODE_SIDECAR:
-                    sidecar_pp3 = Path(str(photo) + ".pp3")
-                    if sidecar_pp3.exists():
-                        profile_for_file = str(sidecar_pp3)
-                        print(f"   [RT] PP3: sidecar {sidecar_pp3.name}")
-                    else:
-                        profile_for_file = default_pp3
-                        if profile_for_file:
-                            print(f"   [RT] PP3: sidecar missing, fallback {Path(profile_for_file).name}")
-                        else:
-                            print("   [RT] PP3: sidecar missing, fallback RawTherapee defaults")
+                profile_for_file, note = _select_rt_profile_for_file(
+                    photo, selected_pp3, default_pp3)
+                if note:
+                    print(f"   [RT] PP3: {note}")
                 try:
                     res, cmd = converter.process_file(
                         photo,

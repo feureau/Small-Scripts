@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -60,7 +61,6 @@ def transcribe_sources(
             src_fps = parse_rate(
                 f"{v_info.get('src_rate_num', 24000)}/{v_info.get('src_rate_den', 1001)}"
             )
-            fps_float = float(src_fps)
 
             rms_db, _, _ = compute_rms_envelope_5ms(ext["fullband_wav"])
             thresholds = compute_thresholds(rms_db)
@@ -87,8 +87,8 @@ def transcribe_sources(
                 norm = fixes.get(raw_text.lower(), normalize_token(raw_text))
                 s_sec = float(w["start_sec"])
                 e_sec = float(w["end_sec"])
-                src_in_f = int(s_sec * fps_float)
-                src_out_f = max(src_in_f + 1, int(-(-e_sec * fps_float // 1)))
+                src_in_f = math.floor(Fraction(str(s_sec)) * src_fps)
+                src_out_f = max(src_in_f + 1, math.ceil(Fraction(str(e_sec)) * src_fps))
 
                 w_entry = {
                     "word_id": f"W_{word_counter:06d}",

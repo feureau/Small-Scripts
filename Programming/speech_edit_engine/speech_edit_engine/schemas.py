@@ -40,6 +40,7 @@ def compute_revision_fingerprint(cutlist: dict[str, Any]) -> str:
     """Compute a deterministic SHA-256 fingerprint over ordered cutlist, sources, routing, and rates."""
     payload = {
         "schema_version": cutlist.get("schema_version", SCHEMA_VERSION),
+        "presenter_video_track": cutlist.get("presenter_video_track", 5),
         "record_fps": cutlist.get("record_fps", [24, 1]),
         "sources": [
             {
@@ -59,6 +60,10 @@ def compute_revision_fingerprint(cutlist: dict[str, Any]) -> str:
                 "src_out": ev.get("src_out"),
                 "rec_in": ev.get("rec_in"),
                 "rec_out": ev.get("rec_out"),
+                "source_path": str(ev.get("source_path", "")),
+                "src_rate": str(ev.get("src_rate", "")),
+                "a5_stream_ordinal": ev.get("a5_stream_ordinal"),
+                "a5_embedded_channel": ev.get("a5_embedded_channel"),
                 "src_rate_num": ev.get("src_rate_num"),
                 "src_rate_den": ev.get("src_rate_den"),
                 "playback_speed": str(ev.get("playback_speed", "1")),
@@ -68,5 +73,8 @@ def compute_revision_fingerprint(cutlist: dict[str, Any]) -> str:
             for ev in cutlist.get("events", [])
         ],
     }
+    if cutlist.get("timing_version", 1) >= 2:
+        for key in ("timing_version", "record_origin", "sampling", "rounding", "audio_sample_rate"):
+            payload[key] = cutlist.get(key)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

@@ -30,7 +30,7 @@ class HardeningRegressionTests(unittest.TestCase):
             script_anchor_hits=0,
         )
         self.assertIn("empty_sidecar_srt", r_empty)
-        self.assertIn("whisper_outro_hallucination", r_empty)
+        self.assertIn("unanchored_phrase_review", r_empty)
 
         # 2. Outro hallucination ("to see the next video")
         r_outro = detect_hallucination_or_empty_take(
@@ -38,7 +38,7 @@ class HardeningRegressionTests(unittest.TestCase):
             sidecar_srt_size=249,
             script_anchor_hits=0,
         )
-        self.assertIn("whisper_outro_hallucination", r_outro)
+        self.assertIn("unanchored_phrase_review", r_outro)
 
         # 3. Zero-duration stacked words ("to take a look at the top of the top")
         stacked_words = [

@@ -397,12 +397,19 @@ def strip_sidecar_suffix(stem: str) -> str:
     return SIDECAR_SUFFIX_RE.sub('', stem) if stem else ''
 
 
+TRAILING_HASH8_RE = re.compile(r'[_\-]([a-f0-9]{8})$', flags=re.IGNORECASE)
+
+
+def strip_trailing_hash8(stem: str) -> str:
+    return TRAILING_HASH8_RE.sub('', stem) if stem else ''
+
+
 def extract_trailing_hash8(text: str):
     if not text:
         return None
     stem = re.sub(r'\.[a-z0-9]{2,4}$', '', str(text), flags=re.IGNORECASE)
     stem = strip_sidecar_suffix(stem)
-    m = re.search(r'[_\-]([a-f0-9]{8})$', stem, flags=re.IGNORECASE)
+    m = TRAILING_HASH8_RE.search(stem)
     return m.group(1).lower() if m else None
 
 def extract_title_from_metadata_file(path: Path) -> str | None:
@@ -638,19 +645,36 @@ def find_upload_metadata(video_path):
         if exact.stat().st_size:
             read_metadata_file(exact)  # An invalid exact sidecar blocks fallback matching.
         return exact
+    stem_no_hash = strip_trailing_hash8(video_path.stem)
+    if stem_no_hash and stem_no_hash != video_path.stem:
+        hashless_exact = video_path.with_name(f"{stem_no_hash}-youtube.json")
+        if hashless_exact.is_file():
+            if hashless_exact.stat().st_size:
+                read_metadata_file(hashless_exact)
+            return hashless_exact
     matches = []
     nuclear = nuclear_clean(video_path.stem)
+    nuclear_no_hash = nuclear_clean(stem_no_hash) if stem_no_hash and stem_no_hash != video_path.stem else ""
+    vid_hash = extract_trailing_hash8(video_path.stem)
     marker = extract_marker_number(video_path.stem)
     for candidate in sorted(video_path.parent.iterdir()):
         if not candidate.is_file() or candidate.suffix.lower() not in METADATA_EXTENSIONS or candidate.name.lower() == 'main.json' or not candidate.stat().st_size:
             continue
         if not compatible_render_variant(video_path.stem, candidate.stem):
             continue
-        candidate_nuclear = nuclear_clean(candidate.stem)
+        cand_hash = extract_trailing_hash8(candidate.stem)
+        if vid_hash and cand_hash and vid_hash != cand_hash:
+            continue
+        candidate_nuclear = nuclear_clean(strip_sidecar_suffix(candidate.stem))
         score = None
         if nuclear and candidate_nuclear == nuclear:
             score = 0
-        elif nuclear and candidate_nuclear and (nuclear in candidate_nuclear or candidate_nuclear in nuclear):
+        elif nuclear_no_hash and candidate_nuclear == nuclear_no_hash:
+            score = 0.5
+        elif candidate_nuclear and (
+            (nuclear and (nuclear in candidate_nuclear or candidate_nuclear in nuclear))
+            or (nuclear_no_hash and (nuclear_no_hash in candidate_nuclear or candidate_nuclear in nuclear_no_hash))
+        ):
             score = 1
         elif marker is not None and extract_marker_number(candidate.stem) == marker:
             score = 1.5 if has_eng_token(video_path.stem) and has_eng_token(candidate.stem) else 2
@@ -838,15 +862,11 @@ def collect_associated_files(video_entry, *, all_video_paths=None) -> list[Path]
     raw_stems = [video_path.stem]
     if desc_path:
         raw_stems.append(Path(desc_path).stem)
-    base_stems = _expand_lookup_stems(raw_stems)
-    base_stem_set = {s.casefold() for s in base_stems}
 
-    other_video_stems: list[str] = []
-    other_video_stem_set: set[str] = set()
+    other_raw_stems: list[str] = []
     if parent.is_dir():
         video_key = _path_dedup_key(video_path)
         parent_key = _path_dedup_key(parent)
-        other_raw_stems: list[str] = []
         for f in parent.iterdir():
             if f.is_file() and f.suffix.lower() in VIDEO_EXTENSIONS and _path_dedup_key(f) != video_key:
                 other_raw_stems.append(f.stem)
@@ -854,8 +874,17 @@ def collect_associated_files(video_entry, *, all_video_paths=None) -> list[Path]
             vp_path = Path(vp)
             if _path_dedup_key(vp_path.parent) == parent_key and _path_dedup_key(vp_path) != video_key:
                 other_raw_stems.append(vp_path.stem)
-        other_video_stems = [s for s in _expand_lookup_stems(other_raw_stems) if s.casefold() not in base_stem_set]
-        other_video_stem_set = {s.casefold() for s in other_video_stems}
+
+    stem_no_hash = strip_trailing_hash8(video_path.stem)
+    other_hashless_cf = {strip_trailing_hash8(s).casefold() for s in other_raw_stems if s}
+    if stem_no_hash and stem_no_hash != video_path.stem and stem_no_hash.casefold() not in other_hashless_cf:
+        raw_stems.append(stem_no_hash)
+
+    base_stems = _expand_lookup_stems(raw_stems)
+    base_stem_set = {s.casefold() for s in base_stems}
+
+    other_video_stems = [s for s in _expand_lookup_stems(other_raw_stems) if s.casefold() not in base_stem_set]
+    other_video_stem_set = {s.casefold() for s in other_video_stems}
 
     for tracked in (
         getattr(video_entry, "subtitle_path", None),
@@ -883,13 +912,17 @@ def collect_associated_files(video_entry, *, all_video_paths=None) -> list[Path]
             if ext in VIDEO_EXTENSIONS or ext not in ASSOCIATED_SIDECAR_EXTENSIONS:
                 continue
 
+            cand_hash = extract_trailing_hash8(cand.stem)
+            vid_hash = extract_trailing_hash8(video_path.stem)
+            if cand_hash and vid_hash and cand_hash != vid_hash:
+                continue
+
             cand_stem_cf = cand.stem.casefold()
             cand_stripped_cf = strip_sidecar_suffix(cand.stem).casefold()
             if cand_stripped_cf in base_stem_set:
                 extra_sidecars.append(cand)
                 continue
 
-            cand_hash = extract_trailing_hash8(cand.stem)
             matched = False
             for stem in base_stems:
                 stem_cf = stem.casefold()

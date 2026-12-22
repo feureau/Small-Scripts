@@ -11,28 +11,56 @@ RECORD_FPS = Fraction(24, 1)
 NTSC_23976 = Fraction(24000, 1001)
 
 
-def parse_rate(rate: str | int | float | Fraction) -> Fraction:
-    """Parse a frame rate into an exact Fraction."""
-    if isinstance(rate, Fraction):
-        return rate
-    if isinstance(rate, int):
-        return Fraction(rate, 1)
-    if isinstance(rate, float):
-        if abs(rate - 23.976) < 0.001:
-            return NTSC_23976
-        if abs(rate - 29.97) < 0.001:
-            return Fraction(30000, 1001)
-        if abs(rate - 59.94) < 0.001:
-            return Fraction(60000, 1001)
-        return Fraction(str(rate))
-    s = str(rate).strip()
-    if "/" in s:
-        num, den = s.split("/", 1)
-        return Fraction(int(num), int(den))
-    val = float(s)
-    if abs(val - 23.976) < 0.001:
-        return NTSC_23976
-    return Fraction(s)
+def parse_rate(rate) -> Fraction:
+    """Normalize UI labels only. Explicit ratios remain exact."""
+    if isinstance(rate, (list, tuple)):
+        if len(rate) != 2 or any(type(i) is not int for i in rate) or min(rate) <= 0:
+            raise ValueError(f"Invalid rate pair {rate}")
+        return Fraction(*rate)
+    try:
+        value = Fraction(str(rate).strip())
+    except (ValueError, ZeroDivisionError) as exc:
+        raise ValueError(f"Invalid rate {rate}") from exc
+    if value <= 0:
+        raise ValueError(f"Invalid rate {rate}")
+    if not isinstance(rate, Fraction) and "/" not in str(rate):
+        for nominal in (24, 30, 48, 60, 120):
+            if value == Fraction(nominal * 999, 1000):
+                return Fraction(nominal * 1000, 1001)
+    return value
+
+
+def record_rate(doc):
+    if doc.get("timing_version", 1) >= 2 and "record_fps" not in doc:
+        raise ValueError("Missing record_fps")
+    return parse_rate(doc.get("record_fps", RECORD_FPS))
+
+
+def frame_pair(rate):
+    r = parse_rate(rate)
+    return [r.numerator, r.denominator]
+
+
+def nominal(rate):
+    r = parse_rate(rate)
+    return round_half_up(r)
+
+
+def drop_count(rate):
+    r = parse_rate(rate)
+    if r not in (Fraction(30000, 1001), Fraction(60000, 1001)):
+        raise ValueError("Unsupported drop-frame rate")
+    return nominal(r) // 15
+
+
+def tc_to_frames(tc, rate):
+    h, m, s, f = map(int, tc.replace(";", ":").split(":"))
+    n = nominal(rate)
+    skip = drop_count(rate) if ";" in tc else 0
+    if min(h,m,s,f) < 0 or max(m,s) >= 60 or f >= n or (m % 10 and not s and f < skip):
+        raise ValueError(f"Invalid timecode {tc}")
+    minutes = h * 60 + m
+    return (minutes * 60 + s) * n + f - skip * (minutes - minutes // 10)
 
 
 def round_half_up(value: Fraction) -> int:
@@ -50,17 +78,24 @@ def to_decimal_str(value: Fraction | float | Decimal, places: int = 6) -> str:
     return f"{Decimal(str(value)):.{places}f}"
 
 
-def frames_to_tc(frame: int, fps: int = 24) -> str:
-    """Convert a 0-based frame count to non-drop-frame HH:MM:SS:FF timecode."""
+def frames_to_tc(frame: int, fps=24, drop_frame=False) -> str:
+    """Format a zero-based count using the nominal clock and optional DF numbering."""
     if frame < 0:
         raise ValueError(f"Negative frame index cannot be formatted as timecode: {frame}")
+    n = nominal(fps)
+    if drop_frame:
+        skip = drop_count(fps)
+        minute = n * 60 - skip
+        blocks, rest = divmod(frame, 10 * minute + skip)
+        frame += skip * (blocks * 9 + max(0, (rest - skip) // minute))
+    fps = n
     ff = frame % fps
     total_sec = frame // fps
     ss = total_sec % 60
     total_min = total_sec // 60
     mm = total_min % 60
     hh = total_min // 60
-    return f"{hh:02d}:{mm:02d}:{ss:02d}:{ff:02d}"
+    return f"{hh:02d}:{mm:02d}:{ss:02d}" + (";" if drop_frame else ":") + f"{ff:0{len(str(n-1))}d}"
 
 
 def sec_to_srt_tc(sec: float | Fraction) -> str:
@@ -91,11 +126,12 @@ def map_cutlist_record_intervals(
     events: list[dict[str, Any]],
     record_fps: Fraction = RECORD_FPS,
 ) -> list[dict[str, Any]]:
-    """Compute cumulative half-open [rec_in, rec_out) intervals at 24 fps from native source ranges.
+    """Compute cumulative half-open [rec_in, rec_out) intervals at the record rate from native source ranges.
 
     Uses exact Fraction cumulative elapsed seconds and deterministic half-up rounding,
     computing successive record durations by differences so long/many-cut timelines never drift.
     """
+    record_fps = parse_rate(record_fps)
     cum_elapsed_sec = Fraction(0, 1)
     prev_rec_frame = 0
     mapped: list[dict[str, Any]] = []
@@ -115,7 +151,7 @@ def map_cutlist_record_intervals(
         cum_elapsed_sec += elapsed
         next_rec_frame = round_half_up(record_fps * cum_elapsed_sec)
         if next_rec_frame <= prev_rec_frame:
-            next_rec_frame = prev_rec_frame + 1
+            raise ValueError(f"Event {idx} collapses at {record_fps} fps. Merge adjacent continuous selects or review the cut.")
 
         ev_copy = dict(ev)
         ev_copy["src_rate_num"] = src_rate.numerator
@@ -138,11 +174,11 @@ def derive_source_frames_for_record_dur(
     playback_speed: Fraction = Fraction(1, 1),
     total_src_frames: int | None = None,
 ) -> tuple[int, int]:
-    """Derive half-open [src_in, src_out) for a fixed record duration at 24 fps."""
+    """Derive half-open [src_in, src_out) for a fixed record duration at the record rate."""
     if rec_dur_frames <= 0:
         raise ValueError(f"rec_dur_frames must be positive, got {rec_dur_frames}")
     target_elapsed = (Fraction(rec_dur_frames) / record_fps) * playback_speed
-    src_dur = max(1, round_half_up(target_elapsed * src_rate))
+    src_dur = max(1, math.ceil(target_elapsed * src_rate))
     src_out = src_in + src_dur
     validate_source_bounds(src_in, src_out, total_src_frames)
     return src_in, src_out

@@ -1,4 +1,8 @@
+> **Before execution, read the [shared frame-rate contract](../EDLFCPX/OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
+
 # DAVINCI RESOLVE TIMELINE ASSEMBLY FROM OFFLINE PLAN (`.drt` TEMPLATE SINGLE SOURCE OF TRUTH)
+> **Required workflow** — Read the [shared Resolve interchange and speech safeguards](../EDLFCPX/OTIO_Resolve_Interoperability.md) before execution. Match native paths against all relevant bins and compare actual presenter trims before placing layers. Preserve the imported template and manual edits. This takes precedence over conflicting defaults below.
+
 
 For presenter edits, apply [shared presenter pacing](../EDLFCPX/OTIO_Shared_Speech_Editing_Engine.md#presenter-pacing-from-natural-delivery) before visual timing and after live revisions. Natural cadence overrides all fixed padding and silence budgets below. Measure clean uninterrupted examples from this speaker and session first. Use the shared fallback ranges only where evidence is insufficient. Preserve deliberate holds.
 
@@ -42,7 +46,7 @@ Use one **1920 × 1080** timeline for monologue-only, partial B-roll, or motion 
 
 ### PRESERVE THE IMPORTED HDR TRACK AND MIXER SETTINGS
 
-When conforming into `1. Assembly 24p HDR`, capture the actual imported timeline’s track and Fairlight configuration before adding media, duplicating, or importing an offline edit. Use that configuration on both saved timelines.
+When conforming into `1. Assembly <rate> <HDR-or-SDR>`, capture the actual imported timeline’s track and Fairlight configuration before adding media, duplicating, or importing an offline edit. Use that configuration on both saved timelines.
 
 - Preserve track order, names, formats, enabled and locked states, mute and solo states, panners, faders, channel routing, inserts, EQ, dynamics, automation, and bus assignments, formats and processing. Apply a different setting only when the user explicitly requests that override for the current project.
 - Handle source-channel mapping separately from destination-track format. A six-channel B-roll source can feed the template’s 5.1.2 track using its original channels. A5 uses the template’s mono track format while the selected embedded narration channel comes from the recording. `SetAudioMapping` configures the source clip. Preserve the destination track format and the template’s mixer, including track and bus pan.
@@ -55,10 +59,10 @@ Keep `04_Timelines` for timelines. Put used recordings in `02_Footage/Camera`, f
 
 ### FULL CHECKERBOARD RESOLVE DELIVERY
 
-Validate the canonical `cutlist.json` and B-roll plan first (export interchange if requested for review, handoff or archive). Use the actual imported `1. Assembly 24p HDR` timeline as the track and mixer reference. Carry the approved camera and dialogue edits, clip effects, links, and source-channel mapping into both timelines. Apply the approved timeline and output dimensions to each.
+Validate the canonical `cutlist.json` and B-roll plan first (export interchange if requested for review, handoff or archive). Use the actual imported `1. Assembly <rate> <HDR-or-SDR>` timeline as the track and mixer reference. Carry the approved camera and dialogue edits, clip effects, links, and source-channel mapping into both timelines. Apply the approved timeline and output dimensions to each.
 
-- **`<project>-top`** is the full-width assembly. For the 24p HDR template, use 1920 × 1080 for both timeline and output, starting at 00:00:00:00. Populate V1/V2 and A1/A2 with the full linked checkerboard. Keep the narration camera on V5 and its linked vocals on A5 and optional independent A6.
-- **`<project>-bot`** is the narrow assembly. For the 24p HDR template, use 960 × 1080 for both timeline and output at the same 24 fps and start time as `-top`. Preserve the HDR color management and scale-to-crop input behavior. Match the checkerboard, camera, dialogue edits, and end frame to `-top`.
+- **`<project>-top`** is the full-width assembly. For the selected HDR template, use 1920 × 1080 for both timeline and output, starting at 00:00:00:00. Populate V1/V2 and A1/A2 with the full linked checkerboard. Keep the narration camera on V5 and its linked vocals on A5 and optional independent A6.
+- **`<project>-bot`** is the narrow assembly. For the selected HDR template, use 960 × 1080 for both timeline and output at the same record rate and start time as `-top`. Preserve the HDR color management and scale-to-crop input behavior. Match the checkerboard, camera, dialogue edits, and end frame to `-top`.
 - On both timelines, put continuous film or episode B-roll on V1/V2 with matching linked original audio on A1/A2. Preserve identical source and record ranges, alternating track placement, and picture-to-audio links. Use native audio layouts at 0 dB unless the user specifies a different mix. Preserve the alternating **cue** ranges and split picture and audio together at verified internal source shot changes. Each resulting shot stays on its parent cue's track. Scope scene detection to the B-roll, or detect the source changes offline and apply them only to those linked pairs. Check that the resulting subdivisions reassemble each planned cue without a jump in record or source time. Cadence and shot count follow the source and narration.
 - Keep clip scaling on **Project Settings**. Check baked-in bars and inspect framing at both sizes. Apply uniform Transform Zoom where needed. Keep the template’s V7 Film Look and V8 `1_const_sat_den` adjustment with their original grades and track states. Trim the adjustment clip spans to the edit as needed. Keep optional slides on V3 where specified by the cues and leave V4 free.
 - Keep both timelines in `04_Timelines` and open `-bot` when finished. Follow the shared Media Pool organization.
@@ -73,9 +77,9 @@ Assemble directly onto the imported `.drt` timeline from the validated `cutlist.
    - On a **Mode 2** refresh, update only the scoped partial cutaway picture and its linked audio. Move existing linked partial B-roll audio to `A3` at its current record position when migrating an earlier assembly. Verify the destination is clear before moving and preserve its link, source range, gain and pan. Keep the camera enabled and preserve unrelated clips and markers.
 
 2. **Mandatory Studio `.drt` Import for New Projects / Timelines (NEVER `CreateEmptyTimeline`)**:
-   - Name the project after `<proj_dir>`, set Master Project Settings (`timelineResolutionWidth`, `timelineResolutionHeight`, e.g., `1920x1080`, `timelineFrameRate="24"`, `timelinePlaybackFrameRate="24"`).
+   - Name the project after `<proj_dir>`, set Master Project Settings (`timelineResolutionWidth`, `timelineResolutionHeight`, e.g., `1920x1080`, `timelineFrameRate=approved_rate_label`, `timelinePlaybackFrameRate=approved_playback_label`).
    - Apply the [shared Media Pool organization](#shared-media-pool-organization) before importing.
-   - Always import **`f:\GitHub\Small-Scripts\DaVinci Resolve\1. Assembly 24p HDR.drt`** (or the matching `SDR` / `60p` studio `.drt`) into `04_Timelines` via `mp.ImportTimelineFromFile(...)` (`startFrame=0`, `12` video tracks, `13` Fairlight audio tracks), activate it (`project.SetCurrentTimeline(tl)`), and immediately rename it by replacing `"Assembly"` with `project.GetName()`:
+   - Always import **`f:\GitHub\Small-Scripts\DaVinci Resolve\1. Assembly <rate> <HDR-or-SDR>.drt`** (or the matching `SDR` / `60p` studio `.drt`) into `04_Timelines` via `mp.ImportTimelineFromFile(...)` (`startFrame=0`, `12` video tracks, `13` Fairlight audio tracks), activate it (`project.SetCurrentTimeline(tl)`), and immediately rename it by replacing `"Assembly"` with `project.GetName()`:
      ```python
      tl.SetName(tl.GetName().replace("Assembly", project.GetName()))
      ```
@@ -125,7 +129,7 @@ Assemble directly onto the imported `.drt` timeline from the validated `cutlist.
 Preflight each unique source path, rate, media type and audio mapping. For multichannel B-roll, group the native source channels before placement (for example, one 5.1 source group feeding the template’s 5.1.2 track). Pilot each source/rate/layout combination, then append, link and read back placements in batches. Check returned item identities, missing items, exclusive record bounds, effective source edges, channel mapping and links after each batch. On retry, compare existing items with the plan so the batch can resume without duplicate clips or replacing manual edits.
 
 1. **Camera A-Roll Placement & Post-Manual-Edit Preservation**:
-   - **Rule for Multi-Track OBS `.mkv` Clips**: Pack `recordFrame` cumulatively (`cursor += (endFrame - startFrame)`) rather than mixing `23.976` source frame counts onto a `24.0` elapsed-time grid (which creates 1-frame black gaps). Batch `<= 35` events per `AppendToTimeline` call (`trackIndex: 5`), immediately link every `(V5, A5)` pair via `tl.SetClipsLinked([v_it, a_it], True)`, and verify `0` gaps and `0` spill onto `A6–A10`.
+   - **Multi-track OBS** Use approved rec_in plus timeline origin as recordFrame. Read back each event and verify its rec_out. Batch `<= 35` events per `AppendToTimeline` call (`trackIndex: 5`), immediately link every `(V5, A5)` pair via `tl.SetClipsLinked([v_it, a_it], True)`, and verify `0` gaps and `0` spill onto `A6–A10`.
    - **Post-Manual-Edit Preservation Rule**: Once the user has manually edited clips or changed Clip Attributes on a live timeline, **never** delete and re-append downstream `A5` clips (re-appending resets timeline `Source Channel` overrides back to Media Pool Track 1). Use Resolve's native ripple delete `tl.DeleteClips(items, True)` so downstream Channel 11 attributes, `V5`+`A5` links, B-roll sync, and markers stay intact, and always save/restore the user's playhead (`tl.GetCurrentTimecode()` / `tl.SetCurrentTimecode(...)`).
    - In Mode 1, preserve the imported template’s V5 and vocal track states on both timelines. In Modes 2 and 3, use the camera as the visual backbone. Apply the imported template’s settings whenever working from that template.
 
@@ -133,7 +137,7 @@ Preflight each unique source path, rate, media type and audio mapping. For multi
    - Keep B-roll clip scaling on **Project Settings** (`resolve.SCALE_USE_PROJECT`). Verify the value on the applied clips without changing timeline-wide scaling.
    - Read `<source stem> - Framing.json` alongside each source. Confirm the file identity and checked framing range. For verified baked-in top and bottom bars, apply the smallest uniform **Transform Zoom** (`ZoomX` and `ZoomY`) that clears them. A stored zoom applies to the timeline dimensions and input scaling it records. Check other timelines or differently framed excerpts before reusing it. Spot-check clean top and bottom edges and subject framing after applying the zoom. Wide sources with active picture to the file edges use the project's input scaling.
    - Use the OTIO conform rate for each source and preserve pitch when applying a speed conversion.
-   - Batch `mp.AppendToTimeline(...)` in chunks of **`<= 36–45` cues** (`<= 72–90` video+audio items per call), ensuring `(endFrame - startFrame) == (rec_out - rec_in)`.
+   - Batch `mp.AppendToTimeline(...)` in chunks of **`<= 36–45` cues** (`<= 72–90` video+audio items per call), verifying actual returned timeline duration equals `rec_out - rec_in`.
    - Place Mode 1 checkerboard cues on `V1/A1` (odd) and `V2/A2` (even). Place Mode 2 video cutaways on `V6/A3` in chronological order, including back-to-back comparisons.
    - Use `0 dB` as the default B-roll clip gain unless the plan specifies a different mix. Preserve the imported track and bus settings for the destination tracks. Verify audio only appears on the destination tracks expected for the current mode.
    - Link every `(V_clip, A_clip)` pair explicitly via `tl.SetClipsLinked([v_it, a_it], True)` in batches of **`<= 90` pairs per call**.
@@ -141,7 +145,7 @@ Preflight each unique source path, rate, media type and audio mapping. For multi
 3. **Hybrid Still-Image Cutaways (`Mode 2` Stills & Archival Inserts)**:
    - Use Project Settings scaling and keep the full-frame opaque matte at timeline dimensions. Apply the intended framing and mild Dynamic Zoom to stills where requested.
    - Apply `10f` `Blur Dissolve` transitions at head/tail where handles allow (hard-cutting only if zero handles exist).
-   - **CRITICAL Resolve `< 120f` Still Bug Workaround**: Resolve ignores `endFrame < 120` when appending a `"Still"` clip and forces a `120f` duration. Immediately after appending each `< 120f` still, inspect `cur_dur = it.GetDuration()` and trim via:
+   - **Still duration check** Inspect every inserted duration against the intended record hold. Correct observed padding only, then verify the result.
      ```python
      if cur_dur != target_dur:
          ok = it.SetRightOffset(int(it.GetRightOffset()) + (cur_dur - target_dur))
@@ -150,7 +154,7 @@ Preflight each unique source path, rate, media type and audio mapping. For multi
 
 4. **Chapter Markers (`Blue`, Dynamic `tl.GetStartFrame()` Offset & Conditional `Outro`)**:
    - Parse `04_Timelines/Markers/<stem>_chapter_markers.edl` (`00:00:00:00`-based to match `.drt` `start=0`, or legacy `01:00:00:00`).
-   - Compute `tc_offset` dynamically against `tl.GetStartFrame()` (`-86400` if `markers[0][0] >= 86400 and tl.GetStartFrame() == 0`, else `0`) so every marker lands inside `[0, max_end_frame]` (`unsnapped=[]`).
+   - Compute `tc_offset` dynamically against `tl.GetStartFrame()` (convert from declared marker origin to timeline-relative frames) so every marker lands inside `[0, max_end_frame]` (`unsnapped=[]`).
    - **Conditional Closing `Outro` Rule:** Keep any verified closing `Outro` marker snapped cleanly to the spoken CTA boundary; if no spoken sign-off/CTA exists, **never invent a dummy `Outro` marker**.
 
 ---
@@ -167,7 +171,7 @@ Preflight each unique source path, rate, media type and audio mapping. For multi
    - Assert `Markers` count matches EDL (`unsnapped == []`).
 
 2. **Visual Composite Still QA (`ExportCurrentFrameAsStill`)**:
-   - Sample representative frames (on-camera anchors, B-roll video cutaways, `< 120f` trimmed stills, `[Archival Still]` plates, and `V9` MG overlays if present), export composite JPGs via `tl.ExportCurrentFrameAsStill(...)`, and inspect them via `read_file` when multimodal vision is available.
+   - Sample representative frames (on-camera anchors, B-roll video cutaways, short trimmed stills, `[Archival Still]` plates, and `V9` MG overlays if present), export composite JPGs via `tl.ExportCurrentFrameAsStill(...)`, and inspect them via `read_file` when multimodal vision is available.
 
 3. **Save Project & Report Exact Verified State**:
    - Re-verify Deliver `TargetDir` (`<proj_dir>\06_Renders`), call **`save_ok = resolve.GetProjectManager().SaveProject()`**, assert `save_ok == True`, and report exact verified clip counts, track states, marker count, and `SaveProject` status.

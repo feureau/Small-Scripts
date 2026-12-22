@@ -8,6 +8,7 @@ from typing import Any
 
 import numpy as np
 
+from speech_edit_engine.timing import record_rate, nominal
 from speech_edit_engine.bridges import audit_bridges
 from speech_edit_engine.audio_utils import WINDOW_SEC, compute_rms_envelope_5ms, compute_thresholds
 from speech_edit_engine.schemas import compute_revision_fingerprint, read_json, write_json
@@ -62,12 +63,13 @@ def _walk_to_floor(
 def refine_seams(
     cutlist_path: str | Path,
     out_cutlist_path: str | Path | None = None,
-    max_coalesce_frames: int = 29,
-    pre_roll_frames: int = 2,
-    post_roll_frames: int = 3,
-    sentence_end_post_roll_frames: int = 6,
+    max_coalesce_frames: int | None = None,
+    pre_roll_frames: int | None = None,
+    post_roll_frames: int | None = None,
+    sentence_end_post_roll_frames: int | None = None,
 ) -> dict[str, Any]:
     """Refine cut boundaries using 5 ms full-band RMS, coalesce <=1.20s pauses, and run 3f guard."""
+    overrides = pre_roll_frames, post_roll_frames, sentence_end_post_roll_frames
     cutlist = read_json(cutlist_path)
     events = list(cutlist.get("events", []))
     rejected = cutlist.get("rejected_takes", [])
@@ -93,6 +95,11 @@ def refine_seams(
         ev = dict(ev)
         src_id = ev["source_id"]
         fps = float(parse_rate(ev.get("src_rate", "24000/1001")))
+        def scale(n):
+            return max(1, int(n * fps / 24 + .5))
+        pre_roll_frames, post_roll_frames, sentence_end_post_roll_frames = (
+            n if n is not None else scale(base) for n, base in zip(overrides, (2, 3, 6))
+        )
         total_frames = ev.get("total_src_frames")
         src_in = int(ev["src_in"])
         src_out = int(ev["src_out"])
@@ -110,9 +117,9 @@ def refine_seams(
 
             # Pre-roll: walk outward past leading consonant onset, then add pre_roll_frames
             min_allowed_in = (drop_before + 2) if drop_before is not None else 0
-            onset_in = _walk_to_floor(rms_db, src_in, -1, 4, min_allowed_in, src_in, th_floor, fps)
+            onset_in = _walk_to_floor(rms_db, src_in, -1, scale(4), min_allowed_in, src_in, th_floor, fps)
             # Keep the outer recording handle separate from internal pacing.
-            lead = pre_roll_frames if index else max(4, pre_roll_frames)
+            lead = pre_roll_frames if index else max(scale(4), pre_roll_frames)
             target_in = max(min_allowed_in, onset_in - lead)
             if drop_before is not None and (src_in - drop_before) <= 12:
                 valley_in = _find_deepest_valley_frame(rms_db, min_allowed_in, src_in, fps)
@@ -122,14 +129,14 @@ def refine_seams(
             max_allowed_out = (drop_after - 2) if drop_after is not None else (
                 int(total_frames) if total_frames is not None else src_out + active_post_roll
             )
-            tail_out = _walk_to_floor(rms_db, src_out, 1, 4, src_out, max_allowed_out, th_floor, fps)
+            tail_out = _walk_to_floor(rms_db, src_out, 1, scale(4), src_out, max_allowed_out, th_floor, fps)
             target_out = min(max_allowed_out, tail_out + active_post_roll)
             if drop_after is not None and (drop_after - src_out) <= 12:
                 valley_out = _find_deepest_valley_frame(rms_db, src_out, max_allowed_out, fps)
                 target_out = min(target_out, valley_out)
 
             # 3-frame outside-boundary energy guard
-            for check_f in range(max(min_allowed_in, target_in - 3), target_in):
+            for check_f in range(max(min_allowed_in, target_in - scale(3)), target_in):
                 if _frame_max_rms(rms_db, check_f, fps) > (th_floor + 6.0):
                     if drop_before is None or (check_f - drop_before) > 2:
                         target_in = min(target_in, check_f)
@@ -143,7 +150,7 @@ def refine_seams(
                         )
                         break
 
-            upper_guard = min(max_allowed_out, target_out + 3)
+            upper_guard = min(max_allowed_out, target_out + scale(3))
             for check_f in range(target_out, upper_guard):
                 if _frame_max_rms(rms_db, check_f, fps) > (th_floor + 6.0):
                     if drop_after is None or (drop_after - check_f) > 2:
@@ -160,19 +167,23 @@ def refine_seams(
             src_in = max(0, target_in)
             src_out = max(src_in + 1, target_out)
         else:
-            src_in = max(0, src_in - pre_roll_frames)
+            src_in = max(drop_before or 0, src_in - pre_roll_frames)
             if total_frames is not None:
                 src_out = min(int(total_frames), src_out + active_post_roll)
             else:
                 src_out = src_out + active_post_roll
 
+            if drop_after is not None:
+                src_out = min(src_out, drop_after)
+
         ev["src_in"] = src_in
         ev["src_out"] = src_out
         refined.append(ev)
 
+    from speech_edit_engine.speech_review import protected
     # 2. Coalesce uninterrupted valid spans with <= 29 frames (<= 1.20s) gap
     coalesced: list[dict[str, Any]] = []
-    for ev in refined:
+    for idx, ev in enumerate(refined):
         if not coalesced:
             coalesced.append(ev)
             continue
@@ -182,7 +193,21 @@ def refine_seams(
         rejs = rej_by_src.get(ev["source_id"], [])
         drop_between = any(r[0] >= prev["src_out"] and r[1] <= ev["src_in"] for r in rejs)
 
-        if same_src and gap_frames <= max_coalesce_frames and not drop_between:
+        preserve_boundary = protected(prev) or protected(ev)
+        if same_src and preserve_boundary and gap_frames < 0:
+            # Separate CTA handles may share room tone. Keep each frame only once.
+            lo = max(events[idx - 1]["src_out"], ev["src_in"])
+            hi = min(events[idx]["src_in"], prev["src_out"])
+            if lo > hi:
+                raise ValueError("Review overlapping protected speech before seam refinement")
+            split = (lo + hi) // 2
+            if prev["src_in"] < split < ev["src_out"]:
+                prev["src_out"] = ev["src_in"] = split
+        limit = max_coalesce_frames
+        if limit is None:
+            rate = parse_rate(ev.get("src_rate", "24000/1001"))
+            limit = 29 if cutlist.get("timing_version", 1) == 1 and nominal(rate) == 24 else int(rate * 6 / 5)
+        if same_src and gap_frames <= limit and not drop_between and not preserve_boundary:
             prev["src_out"] = max(prev["src_out"], ev["src_out"])
             prev["text"] = f"{prev['text']} {ev['text']}".strip()
             prev["word_ids"] = list(prev.get("word_ids", [])) + list(ev.get("word_ids", []))
@@ -193,7 +218,7 @@ def refine_seams(
     for idx, ev in enumerate(coalesced, start=1):
         ev["event_id"] = f"EV_{idx:04d}"
 
-    mapped = map_cutlist_record_intervals(coalesced)
+    mapped = map_cutlist_record_intervals(coalesced, record_rate(cutlist))
     cutlist["events"] = mapped
     cutlist["bridge_audit"] = audit_bridges(cutlist)
     cutlist["seam_refinement_flags"] = seam_flags

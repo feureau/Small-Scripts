@@ -1,6 +1,8 @@
+> **Before execution, read the [shared frame-rate contract](../EDLFCPX/OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
+
 You are acting as a Documentary Researcher, Senior Remotion Motion Graphics Engineer, Financial Data Visualizer, and DaVinci Resolve Automation Engineer.
 
-Your mission is to perform a **unified visual spotting pass** across the assembled talking-head / monologue A-roll track (`V5` with `A5` in standard `1. Assembly 24p HDR` templates, or `V1` with `A5`/`A6` in simple timelines) and the reference script in `<proj_dir>`, and populate:
+Your mission is to perform a **unified visual spotting pass** across the assembled talking-head / monologue A-roll track (`V5` with `A5` in standard `1. Assembly <rate> <HDR-or-SDR>` templates, or `V1` with `A5`/`A6` in simple timelines) and the reference script in `<proj_dir>`, and populate:
 - **Video Track 7 (`V7`)** with **100% authentic archival/editorial photographs** (staged in `<proj_dir>/02_Footage/Images/` with untouched originals in `raw/` — or `<proj_dir>/img/` in legacy layouts — and imported into the Media Pool bin **`02_Footage/Images`** or its established legacy equivalent), and
 - **Video Track 9 (`V9`)** with **3-Tier Remotion Motion Graphics, Kinetic Typography & Animated Data Scenes** (built with **both** the **`remotion-best-practices`** and **`remocn`** skills, rendered as video-only **ProRes 4444 for alpha overlays** or **ProRes 422 for opaque full-frame cues** into `<proj_dir>/05_GFX_Audio/motion_graphics/renders/` — or `<proj_dir>/motion_graphics/renders/` — and imported into the Media Pool bin **`"Motion Graphics"`**),
 while keeping the grading track (**`V8`** `Film Look Creator`, or **`V6`** in legacy timelines) strictly untouched, so `V7` stills sit **underneath** grading and `V9` UI overlays sit **above** grading, plus exporting YouTube chapters while preserving existing `Blue` Shorts markers.
@@ -19,8 +21,8 @@ For graphics on an edited timeline, use the [Remotion motion graphics workflow](
 
 2. **Connect, Auto-Detect Tracks & Backup Active Timeline**:
    - Connect to DaVinci Resolve via Python (`sys.stdout.reconfigure(encoding='utf-8')`).
-   - Query the active timeline (`tl = proj.GetCurrentTimeline()`) for `FPS` (`24` or `23.976`), resolution (`tl_w x tl_h`, e.g., `1440x1080` 4:3 or `1920x1080` 16:9), `tl.GetStartFrame()`, and track contents:
-     - **Dynamic Track Detection**: Check track `5` (`V5`) vs track `1` (`V1`) to locate the populated A-roll track (`aroll_track`), and detect the effects/grading track (`grade_track = 8` if `tl.GetItemListInTrack("video", 8)` or `aroll_track == 5`, else `6`). Never modify, unlock, or place clips on `grade_track` or empty reserved tracks (`V1`/`V2` in `1. Assembly 24p HDR` templates).
+   - Query the active timeline (`tl = proj.GetCurrentTimeline()`) for `FPS` (normalize to R), resolution (`tl_w x tl_h`, e.g., `1440x1080` 4:3 or `1920x1080` 16:9), `tl.GetStartFrame()`, and track contents:
+     - **Dynamic Track Detection**: Check track `5` (`V5`) vs track `1` (`V1`) to locate the populated A-roll track (`aroll_track`), and detect the effects/grading track (`grade_track = 8` if `tl.GetItemListInTrack("video", 8)` or `aroll_track == 5`, else `6`). Never modify, unlock, or place clips on `grade_track` or empty reserved tracks (`V1`/`V2` in `1. Assembly <rate> <HDR-or-SDR>` templates).
      - **Timeline Backup**: Export a .drt recovery copy into the project before adding visuals. Keep the approved timeline active.
 
 3. **Resolve Project Root (`proj_dir`) & Standard Numbered Folders — NEVER Create an `o/` Folder**:
@@ -69,7 +71,7 @@ For graphics on an edited timeline, use the [Remotion motion graphics workflow](
      - **`rec_in`**: For `V7`, set `start_word.rec_f - 0..4f` (snap to an adjacent A-roll cut seam **only** if that cut seam sits within `<= 10f` of `start_word.rec_f` — never back up into an earlier unrelated clause). For `V9`, set `start_word.rec_f - 6f` (`0.25s` lead-in so the 14-frame spring arrival lands cleanly on the spoken keyword/number).
      - **`rec_out`**: Set `end_word.rec_end_f + 6..10f` (brief settle in the natural breath at clause end), strictly clamped to **`<= next_clause_first_word.rec_f - 2f`** so the graphic never bleeds into the next sentence.
    - **Context-Adaptive Duration Expectations (Not Rigid Floors)**:
-     - **Rapid-Fire Spoken Lists (`24–68f` / `1.0–2.8s` per item)**: When naming sequential games, companies, or entities in one breath, cut `V7` stills strictly from `item[i].start_word.rec_f` to `item[i+1].start_word.rec_f` using hard cuts or `4f` micro-dissolves + post-append `SetRightOffset` trimming in Resolve.
+     - **Rapid-Fire Spoken Lists (`1.0–2.8s` per item)**: When naming sequential games, companies, or entities in one breath, cut `V7` stills strictly from `item[i].start_word.rec_f` to `item[i+1].start_word.rec_f` using hard cuts or `4f` micro-dissolves + post-append `SetRightOffset` trimming in Resolve.
      - **Standard Spoken Clauses & Tier B Cards (`60–216f` / `2.5–9.0s`)**: Let actual spoken clause length dictate the exact frame count (`end_word.rec_end_f - start_word.rec_f`).
      - **Sustained Single-Subject Discussions (`168–260f` / `7.0–10.8s`)**: Hold across a multi-clause explanation of the same subject (or step cleanly between two distinct stills at the sentence break) rather than cutting mid-thought at a `144f` ceiling.
      - **Tier C Analytical Scenes (`180–432f` / `7.5–18.0s`)**: Span strictly from the setup word of the analysis to the final word of its takeaway sentence.
@@ -86,7 +88,7 @@ For graphics on an edited timeline, use the [Remotion motion graphics workflow](
 
 ---
 
-### PHASE 2: TRACK `V7` — 3-TIER ZERO-AI IMAGE SOURCING, OPAQUE MATTE STAGING & `< 120f` TRIMMING
+### PHASE 2: TRACK `V7` — 3-TIER ZERO-AI IMAGE SOURCING, OPAQUE MATTE STAGING & short TRIMMING
 
 1. **Strict Zero-AI Image Policy**:
    - Do **NOT** generate or use AI images under any circumstances. Source 100% real archival, public-domain, Wikipedia infobox, official press-kit/Store, or Wikimedia Commons photographs.
@@ -110,9 +112,9 @@ For graphics on an edited timeline, use the [Remotion motion graphics workflow](
 3. **Mandatory Contact-Sheet Visual QA Gate**:
    - Before importing into Resolve, validate every file (`width >= 720` or `>= 600`, `height >= 450` or `>= 600`, decode raster `.jpg`/`.png` cleanly, convert `.webp` via Pillow/FFmpeg), render numbered 4-column thumbnail contact sheets into `<img_qa_dir>/sheet_N.jpg`, and **inspect every contact sheet with `read_file`** to catch bad homonyms, stamps, maps, or cropped heads before editing the timeline.
 
-4. **Idempotent Media Pool Bin `"B-Roll"`, `SetRightOffset` (`< 120f` Still Fix) & `V7` Placement**:
+4. **Idempotent Media Pool Bin `"B-Roll"`, `SetRightOffset` (short Still Fix) & `V7` Placement**:
    - Find or create **`"B-Roll"`** under `root = mp.GetRootFolder()` (checking `root.GetSubFolderList()` first), import verified stills from `img_dir`, and assert `img_mpi.GetClipProperty("Type") == "Still"`.
-   - **Resolve `< 120f` Still Clamping Bug**: In Resolve 21+, `img_mpi.GetClipProperty("Frames")` returns `"1"` for stills, and `mp.AppendToTimeline` ignores `endFrame < 120` — always inserting at least **`120` frames (`5.0s`)**. You MUST immediately trim any still whose planned `target_dur != int(item.GetDuration())` using **`SetRightOffset`**:
+   - **Read back actual still duration.** At 60p the tested Resolve 21.2.2 configuration returned 300 frames. Check every actual hold and correct it to the approved record duration before adding neighbors.
      ```python
      appended = mp.AppendToTimeline([{
          "mediaPoolItem": img_mpi,
@@ -127,7 +129,7 @@ For graphics on an edited timeline, use the [Remotion motion graphics workflow](
      if cur_dur != target_dur:
          item.SetRightOffset(int(item.GetRightOffset()) + (cur_dur - target_dur))
      ```
-   - For contiguous `< 120f` still montages, append and `SetRightOffset`-trim each still sequentially one-by-one before applying transitions (`alignment="center"` on touching seams, `"right"` on isolated entry, `"left"` on isolated exit), and batch timeline appends in chunks of **`<= 25` items per MCP call** to stay well under Resolve's 10-second timeout.
+   - For contiguous short still montages, append and `SetRightOffset`-trim each still sequentially one-by-one before applying transitions (`alignment="center"` on touching seams, `"right"` on isolated entry, `"left"` on isolated exit), and batch timeline appends in chunks of **`<= 25` items per MCP call** to stay well under Resolve's 10-second timeout.
 
 5. **Project Settings Scaling, Opaque Full-Screen Matte Staging & Optional Left PiP (`1920x1080` 16:9 AND `1440x1080` 4:3)**:
    - Query timeline resolution dynamically (`tl_w = int(tl.GetSetting("timelineResolutionWidth") or 1920)`, `tl_h = int(tl.GetSetting("timelineResolutionHeight") or 1080)`, `pan_scale = tl_w / 1920.0`).
@@ -148,7 +150,7 @@ For graphics on an edited timeline, use the [Remotion motion graphics workflow](
 > Follow the visual language of premier investigative video essays (**Vox, Bloomberg Originals, Johnny Harris, Financial Times**): one clear focal hero per frame, strict **12–15 word maximum** on cards, tactile multi-layered surfaces, kinetic tabular typography, and spoken-synced spring choreography.
 
 1. **Remotion Project Setup, Copy Hygiene & Video-First Typography (`<mg_dir>/studio/`)**:
-   - Build a clean Remotion workspace in `<mg_dir>/studio/` matching timeline resolution dynamically (`width = tl_w`, `height = tl_h` — supporting `1440x1080` 4:3 and `1920x1080` 16:9) and `fps = 24`, setting `durationInFrames` directly from Spoken-Span Binding (`rec_out - rec_in`).
+   - Build a clean Remotion workspace in `<mg_dir>/studio/` matching timeline resolution dynamically (`width = tl_w`, `height = tl_h` — supporting `1440x1080` 4:3 and `1920x1080` 16:9) and `fps = R_num / R_den`, setting `durationInFrames` directly from Spoken-Span Binding (`rec_out - rec_in`).
    - **Hyphen-Only Remotion `<Composition id>` & Dual Registration (`16:9` + `9:16`)**: Remotion rejects underscores (`_`) in composition IDs (`a-z, A-Z, 0-9, CJK, -` only). In `Root.tsx`, always register BOTH the timeline-resolution composition (`id={sc.comp_id.replace(/_/g, "-")}`, `tl_w x tl_h`) AND `<hyphen-id>-Vertical` (`1080x1920`) from the exact same `scenes.json` so `DVR_Dual_Format_Horizontal_Vertical.md` can render vertical overlays directly into `<mg_dir>/renders_vertical/<comp_id>.mov` on demand.
    - **Strict Copy Hygiene & Citation Rules**:
      - Enforce **`eyebrow.toLowerCase() !== headline.toLowerCase()`** across all Tier B cards (`eyebrow` = category/source e.g. `INDONESIA CONNECTIVITY`, `headline` = metric title e.g. `Internet User Base`).
@@ -164,7 +166,7 @@ For graphics on an edited timeline, use the [Remotion motion graphics workflow](
      - Eyebrow Pill / Source Citation Footer: **`22px – 26px`** (uppercase, `letterSpacing: "0.12em"`, never below `22px`).
 
 2. **3-Tier Layout Zones, Anti-Slop Craft & Kinetic / Diagrammatic Tier C Variety**:
-   - **Root Transparency, `1280x720 -> tl_w` Scaling & Container Sizing Gotcha**: Tier A and Tier B MUST render with `backgroundColor: "transparent"` (`background="transparent"` on `@remocn` components) so `aroll_track` (`V5`/`V1`) remains visible underneath. When mounting full-canvas `@remocn` components (authored at `1280x720`), pass `scale={tl_w / 1280}`, unified brand props (`fontFamily`, `ink`, `accent`, `theme`), and `24fps`-tuned `speed`. **Never** drop full-canvas `<AbsoluteFill>` components (`SaidWho`, `Verbed`, `ShareDonut`) directly inside a partial side-panel card (they clip or collapse inside `PaperWobble`'s `display: inline-block`); for side-panel cards, either use layout-native primitives (`PaperWobble` with `style={{ width: "100%", display: "block" }}`, `Handwrite`, `InkUnderline`, `HandCount`, `CrumpleToss` with explicit `width`/`height`) or mount full-canvas components inside a scaled viewport wrapper.
+   - **Root Transparency, `1280x720 -> tl_w` Scaling & Container Sizing Gotcha**: Tier A and Tier B MUST render with `backgroundColor: "transparent"` (`background="transparent"` on `@remocn` components) so `aroll_track` (`V5`/`V1`) remains visible underneath. When mounting full-canvas `@remocn` components (authored at `1280x720`), pass `scale={tl_w / 1280}`, unified brand props (`fontFamily`, `ink`, `accent`, `theme`), and elapsed-time tuned `speed`. **Never** drop full-canvas `<AbsoluteFill>` components (`SaidWho`, `Verbed`, `ShareDonut`) directly inside a partial side-panel card (they clip or collapse inside `PaperWobble`'s `display: inline-block`); for side-panel cards, either use layout-native primitives (`PaperWobble` with `style={{ width: "100%", display: "block" }}`, `Handwrite`, `InkUnderline`, `HandCount`, `CrumpleToss` with explicit `width`/`height`) or mount full-canvas components inside a scaled viewport wrapper.
    - **Safe Zones & Responsive `isVertical` Layout (`height > width`)**:
      - **Tier A — Kinetic Top Chapter Banners**: `16:9` (`top: 48px, left: 76px, right: 76px, height: ~130px`); `9:16` (`top: 160px, left: 60px, right: 60px` centered top-safe banner clearing UI overlays).
      - **Tier B — Left-Third / Upper-Safe Kinetic Cards**: `16:9` (`left: 50–72px, top: 150px, width: round(640 * (tl_w / 1920.0))` clear of center speaker); `9:16` (`left: 60px, right: 60px, top: 180px`, mobile-readable type clear of speaker face & right platform buttons).

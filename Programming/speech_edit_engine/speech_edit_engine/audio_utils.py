@@ -84,7 +84,7 @@ def detect_speech_chunks(
     if n_w == 0:
         return []
 
-    win_per_frame = float(1.0 / float(src_fps)) / WINDOW_SEC
+    win_per_frame = (1 / 24) / WINDOW_SEC  # reference durations independent of capture rate
     bridge_w = max(1, int(round(bridge_gap_frames * win_per_frame)))
     min_w = max(1, int(round(min_chunk_frames * win_per_frame)))
     blip_gap_max_w = max(1, int(round(40 * win_per_frame)))

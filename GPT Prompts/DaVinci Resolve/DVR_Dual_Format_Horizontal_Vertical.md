@@ -1,3 +1,5 @@
+> **Before execution, read the [shared frame-rate contract](../EDLFCPX/OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
+
 # DUAL-FORMAT (`16:9` HORIZONTAL + `9:16` VERTICAL) SMART HYBRID FORMATTER
 
 You are acting as an elite Video Editor and DaVinci Resolve Automation Engineer.
@@ -67,7 +69,7 @@ Duplicate `orig_tl` twice via `orig_tl.DuplicateTimeline(...)` (preserving all F
      - **`SOLO_CAMERA` Camera segment:** `ZoomX = ZoomY = 1.0`, `Pan = 0.0`, `Tilt = 0.0`, `Crop* = 0.0`.
      - **`SPLIT_SCREEN` (`50/50`) Camera segment:** `CropLeft`/`CropRight` trimmed to a crisp right-half window (`x: 960..1920`), `Pan` centered on speaker's face inside the right `960px` panel (`+480px` center offset calibrated to subject framing).
      - **`SPLIT_SCREEN` (`50/50`) B-Roll Video:** Positioned into left `960x1080` panel (`Pan` shifted left `-480px`, `CropRight` clean centerline seam).
-     - **`SPLIT_SCREEN` (`50/50`) Archival Still (`split_h/`):** Positioned in left `960x1080` panel with `Scaling = resolve.SCALE_USE_PROJECT` (`2.0`), `Crop* = 0.0`, Dynamic Zoom, `10f Blur Dissolve`, and `< 120f` **`SetRightOffset` still-duration trim**.
+     - **`SPLIT_SCREEN` (`50/50`) Archival Still (`split_h/`):** Positioned in left `960x1080` panel with `Scaling = resolve.SCALE_USE_PROJECT` (`2.0`), `Crop* = 0.0`, Dynamic Zoom, `10f Blur Dissolve`, and short **`SetRightOffset` still-duration trim**.
      - **`FULLSCREEN_BROLL`:** `Zoom = 1.0`, `Pan = 0.0`, `Tilt = 0.0`, `Crop* = 0.0` covering Camera cleanly.
 
 2. **Build `3. <Project> - Vertical 9x16` (`1080x1920` Custom Timeline Settings)**:
@@ -82,7 +84,7 @@ Duplicate `orig_tl` twice via `orig_tl.DuplicateTimeline(...)` (preserving all F
    - Slice `cam_track` segments cleanly at every boundary matching Horizontal (`1:1` audio & markers intact) and configure properties:
      - **`SOLO_CAMERA` Camera segment:** Scale `16:9` source to fill `1920px` height (`Scaling = resolve.SCALE_FILL` / `Zoom ~ 1.78` depending on timeline mismatch rule, `Crop* = 0.0`), centering speaker's face vertically in the upper-middle safe zone (`~12%–68%` frame height) clear of bottom Shorts/TikTok/Reels overlays.
      - **`SPLIT_SCREEN` (`50/50`) B-Roll Video (Top Half `1080x960`):** Fit full `1080px` width inside the top half (`Tilt` shifted `+480px` toward top center, `CropBottom` crisp centerline seam at `y = 960`), keeping almost 100% of `16:9` composition visible.
-     - **`SPLIT_SCREEN` (`50/50`) Archival Still (`split_v/`):** Placed in top `1080x960` panel with `Scaling = resolve.SCALE_USE_PROJECT`, `CropBottom` seam / top positioning, Dynamic Zoom, `10f Blur Dissolve`, and `< 120f` `SetRightOffset` trim.
+     - **`SPLIT_SCREEN` (`50/50`) Archival Still (`split_v/`):** Placed in top `1080x960` panel with `Scaling = resolve.SCALE_USE_PROJECT`, `CropBottom` seam / top positioning, Dynamic Zoom, `10f Blur Dissolve`, and short `SetRightOffset` trim.
      - **`SPLIT_SCREEN` (`50/50`) Camera segment (Bottom Half `1080x960`):** `Tilt` shifted toward bottom panel with speaker's head/eyes framed in the upper `65%` of the bottom panel (above the bottom ~20% platform UI overlay), and `CropTop` cropped cleanly at the `y = 960` centerline seam so zero overlap bleeds into the top B-roll panel.
      - **`FULLSCREEN_BROLL`:** For single-subject shots, start from Project Settings scaling and use Transform zoom and `Pan` for subject framing. Stage wide/UI shots on a vertical matte with space in the upper-middle safe zone.
    - **Swap `V9` Motion Graphics (If Present):** Import `renders_vertical/<comp_id>.mov` into Media Pool bin **`"Motion Graphics (Vertical)"`**, set `Alpha mode = "Premultiplied"`, replace `V9` clips on `v_tl` at identical `rec_in`/`duration` spans (verifying `cur_dur == target_dur`), or apply Resolve-only fallback if no vertical studio exists.
@@ -93,7 +95,7 @@ Duplicate `orig_tl` twice via `orig_tl.DuplicateTimeline(...)` (preserving all F
 
 1. **Automated Integrity Assertions**:
    - Assert `orig_tl` (`1. <Project>`) is **100% unmodified**.
-   - Assert both `2. <Project> - Horizontal 16x9` (`1920x1080`) and `3. <Project> - Vertical 9x16` (`1080x1920`) share the exact same content end frame (`max(it.GetEnd())`), identical `A1`–`A6` audio counts/sync, identical `Blue` chapter marker timestamps (`unsnapped == []`), `0` intra-track overlaps, and exact `< 120f` still durations.
+   - Assert both `2. <Project> - Horizontal 16x9` (`1920x1080`) and `3. <Project> - Vertical 9x16` (`1080x1920`) share the exact same content end frame (`max(it.GetEnd())`), identical `A1`–`A6` audio counts/sync, identical `Blue` chapter marker timestamps (`unsnapped == []`), `0` intra-track overlaps, and exact short still durations.
 
 2. **Visual Composite QA Inspection (`ExportCurrentFrameAsStill` + `read_file`)**:
    - Export composite stills from **both** timelines covering every active visual mode (`SOLO_CAMERA`, `SPLIT_SCREEN` video, `SPLIT_SCREEN` still, `FULLSCREEN_BROLL`, and `V9` overlay if present) into `<proj_dir>/04_Timelines/qa/` (or `motion_graphics/qa/`).

@@ -1,10 +1,14 @@
+> **Before execution, read the [shared frame-rate contract](OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
+
+> **Required workflow** — Read the [shared Resolve interchange and speech safeguards](OTIO_Resolve_Interoperability.md) before execution. When cue-based coverage is selected, follow the insert workflow on V6/A3. The full checkerboard defaults, continuous fill and combined master instructions below apply only to full coverage. This takes precedence over conflicting defaults below.
+
 You are acting as an elite Video Editor, Archival Producer, and Offline NLE Interchange Engineer (`Resolve_OTIO v1.0` `.otio` / FCP7 `xmeml v5` `.xml`).
 
 I have an edited talking-head / video-essay assembly in a project folder (`<proj_dir>` — typically an existing cutlist JSON, `[MY EDIT SRT]` `*_edited_timeline.srt`, `.edl`/`.xml`, or raw recording + monologue script) **AND** a local B-roll media library (`<broll_dir>` containing episodic/movie `.mp4`/`.mkv` video files paired with `.srt` subtitles or timestamped `.txt` transcripts).
 
 **Nothing needs to be modified inside DaVinci Resolve.** Your mission is to spot the entire timeline offline, validate every timestamp and stream layout programmatically via Python + `ffprobe`, and compile a standalone one-click **`Resolve_OTIO v1.0` `.otio`** master timeline (plus a companion FCP7 `.xml` and 5-column Markdown spotting sheet) so I can import the complete multi-track edit into DaVinci Resolve in one step.
 
-> **Required shared engine:** Read and follow the [shared speech editing, timing and verification contract](OTIO_Shared_Speech_Editing_Engine.md) before execution. It supersedes conflicting backend, timebase, cache and QA instructions; preserve all project-specific editorial, routing, track-layout and deliverable policies. Do not assume any proposed CLI is installed.
+> **Required shared engine & preflight:** Read [ENVIRONMENT_AND_ENGINE.md](ENVIRONMENT_AND_ENGINE.md) and the [shared speech editing, timing and verification contract](OTIO_Shared_Speech_Editing_Engine.md) before execution. Always invoke system Python directly (`C:\Users\Feureau\AppData\Local\Programs\Python\Python313\python.exe` — never bare `python`/`py`, `.venv`, `conda`, `uv`, or `--target`) with `HF_HOME=F:\Program Files\AI\hf_cache` and `HF_HUB_OFFLINE=1`, and reuse `speech_edit_engine`. It supersedes conflicting backend, timebase, cache and QA instructions; preserve all project-specific editorial, routing, track-layout and deliverable policies.
 
 ---
 
@@ -29,11 +33,11 @@ Confirm or default cleanly to:
 2. **Probe Camera & B-Roll Video/Audio/Subtitle Streams (`ffprobe`)**:
    - Never assume frame rates, stream counts, or audio channel layouts. Run `ffprobe` on every approved B-roll source file and on the camera A-roll file:
      ```bash
-     ffprobe -v error -show_entries stream=index,codec_type,codec_name,channels,r_frame_rate,nb_read_packets,width,height:stream_tags=language,title -count_packets -show_entries format=duration "<media_file>"
+     ffprobe -v error -show_entries stream=index,codec_type,codec_name,channels,r_frame_rate,nb_read_frames,width,height:stream_tags=language,title -count_frames -show_entries format=duration "<media_file>"
      ```
    - Record per file:
      - `src_fps`: e.g. `24.0` (`24/1`) vs `24000/1001` (`23.976`).
-     - `total_frames` (`nb_read_packets`, or fallback `round(duration * src_fps)`).
+     - `total_frames` (`nb_read_frames`, or fallback `round(duration * src_fps)`).
      - `audio_streams` & `embedded_audio_channels`: record both stream 0's `channels` (`6` $\rightarrow$ `5.1`, `2` $\rightarrow$ `Stereo`, `1` $\rightarrow$ `Mono`) AND total flattened channels across all audio streams (e.g., `24` on a 4×6ch Blu-ray `.mp4`, or `36` on a 6×6ch OBS `.mkv` where Track 5 = stream `4` / Ch `25`, Track 6 = stream `5` / Ch `31`).
 
 3. **Co-Locate & Reuse Shared Series B-Roll Caches + 3-Stage Auto-Indexing Waterfall (`<broll_dir>/broll_transcript_index.json`)**:
@@ -118,11 +122,11 @@ Use [the shared delivery workflow](OTIO_Shared_Speech_Editing_Engine.md#delivery
 - **Timeline Root**:
   - `"OTIO_SCHEMA": "Timeline.1"`
   - `"metadata": {"Resolve_OTIO": {"Resolve OTIO Meta Version": "1.0"}}`
-  - `"global_start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": 24.0, "value": 0.0}`
+  - `"global_start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": float(R), "value": 0.0}`
 - **Media References (`ExternalReference.1`)**:
   - `"target_url"`: exact Windows path (e.g., `"e:\\Movies\\...\\ep.mp4"`).
   - `"available_range"`: `0.0` to `total_frames` at each file's true `src_fps` (`24000.0 / 1001.0` for `23.976` OBS MKVs; `24.0` for `24.000` B-roll MP4s).
-  - `Clip.2` `"source_range"`: encode source start and duration in the tested Resolve adapter rate convention with elapsed-time conversion; record placement is at 24 fps.
+  - `Clip.2` `"source_range"`: encode source start and duration in the tested Resolve adapter rate convention with elapsed-time conversion; record placement is at R.
 - **Explicit Gaps & Linking**:
   - For checkerboard tracks (`V1`, `V2`, `A1`, `A2`), track a `cursor = 0` frame counter and insert a `"Gap.1"` (`duration = rec_in - cursor`) before any clip where `rec_in > cursor`, then update `cursor = rec_out`.
   - Assign matching `"Link Group ID"` ints per B-roll cut (`1..M`) across `(V1/A1)` and `(V2/A2)`, and distinct IDs (`1000 + event_num`) across `(V5, A5, A6)` for every camera cut.
@@ -139,7 +143,7 @@ Use [the shared delivery workflow](OTIO_Shared_Speech_Editing_Engine.md#delivery
 - Encode the project’s selected physical audio channels in `<sourcetrack>` and link the dialogue clips to V5. Use the OTIO for Resolve audio routing.
 
 #### 3. Assemble Directly into the Studio `.drt` Template Timeline (Shared Resolve Prompt Delegation)
-Validate the canonical B-roll plan before direct assembly in [Mode 1 of the Resolve assembly workflow](../DaVinci%20Resolve/DVR_Timeline_Assembly_From_Plan.md#full-checkerboard-resolve-delivery). Deliver the same full V1/V2–A1/A2 checkerboard on `-top` and `-bot`. Preserve the imported `1. Assembly 24p HDR` track and Fairlight mixer settings on both timelines, including visibility, mute and solo states, track formats, panners, and bus routing. Keep the approved monologue and alternating cue boundaries. Subdivide the linked B-roll pairs where verified source shots change. Read back both saved timelines and compare the source and record ranges, track states, links, audio mapping, and final frame to the plan and the approved assembly.
+Validate the canonical B-roll plan before direct assembly in [Mode 1 of the Resolve assembly workflow](../DaVinci%20Resolve/DVR_Timeline_Assembly_From_Plan.md#full-checkerboard-resolve-delivery). Deliver the same full V1/V2–A1/A2 checkerboard on `-top` and `-bot`. Preserve the imported `1. Assembly <rate> <HDR-or-SDR>` track and Fairlight mixer settings on both timelines, including visibility, mute and solo states, track formats, panners, and bus routing. Keep the approved monologue and alternating cue boundaries. Subdivide the linked B-roll pairs where verified source shots change. Read back both saved timelines and compare the source and record ranges, track states, links, audio mapping, and final frame to the plan and the approved assembly.
 
 ---
 
@@ -148,7 +152,7 @@ Validate the canonical B-roll plan before direct assembly in [Mode 1 of the Reso
 Run an automated Python verification script before finishing:
 1. **Spotting Sheet Audit**: Verify every Markdown table row covers `00:00:00,000` $\rightarrow$ `total_edited_ms` with `<= 2ms` rounding tolerance, zero missing cues, and every source range within probed file duration.
 2. **XML & OTIO Continuity Audit**:
-   - Every `target_url` / decoded `file://localhost/` URI exists on disk.
+   - Check each OTIO `target_url` literally on disk without decoding. Decode only XML `file://localhost/` references.
    - Interleaved `V1` + `V2` and `A1` + `A2` cover `[0, total_edited_frames]` with **zero gaps and zero overlaps** (`s == cursor`, `(out - in) == (end - start)`).
    - Verify V1/V2 footage coverage independently of V3 slides, V5 disabled, original channel layouts and links on A1/A2, and selected centered vocal mappings on A5/A6.
 3. **Optional Live Non-Destructive Resolve Check** *(if DaVinci Resolve Scripting API is reachable and user permits verification without leaving artifacts)*:
@@ -156,6 +160,6 @@ Run an automated Python verification script before finishing:
    - Import into a temporary timeline and compare link IDs, track states and audio mappings against the validated plan. Remove only temporary artifacts and restore the active timeline after the check.
 
 Finish with concise **DaVinci Resolve Import Instructions**:
-1. Set Project Settings $\rightarrow$ Master Settings to **`1920x1080` / `24` fps**.
+1. Set Project Settings $\rightarrow$ Master Settings to **`1920x1080` / `R` fps**.
 2. **File $\rightarrow$ Import $\rightarrow$ Timeline...** (`Ctrl+Shift+I`) $\rightarrow$ pick **`04_Timelines/B-Roll/<stem>_broll.otio`** with *"Automatically import source clips into media pool"* checked.
 3. Check the project’s selected vocal channels and B-roll audio in Fairlight. Use V3 for slides and V5 for presenter cut-ins.

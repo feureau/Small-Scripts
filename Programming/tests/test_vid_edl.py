@@ -15,7 +15,7 @@ sys.path.insert(0, str(PROGRAMMING))
 
 # Avoid loading the GUI, GPU libraries and encoder configuration.
 tree = ast.parse((PROGRAMMING / "vid.py").read_text(encoding="utf-8-sig"))
-names = {"chapter_edl_suffix", "find_chapter_edls", "get_edl_chapters", "job_display_name"}
+names = {"companion_stems", "chapter_edl_suffix", "find_chapter_edls", "get_edl_chapters", "job_display_name"}
 functions = ast.Module(body=[node for node in tree.body
                              if isinstance(node, ast.FunctionDef) and node.name in names],
                        type_ignores=[])

@@ -68,7 +68,7 @@ def cadence_target(kind, profiles):
     return list(FALLBACK_MS[kind]), 'fallback', 0
 
 
-def classify(tail, lead, sentence, *, kind=None, profiles=()):
+def classify(tail, lead, sentence, *, kind=None, profiles=(), fps=24):
     kind = kind or ('sentence' if sentence else 'continuation')
     limits, basis, count = cadence_target(kind, profiles)
     totals = [a + b if None not in (a, b) else None for a, b in zip(tail, lead)]
@@ -85,12 +85,13 @@ def classify(tail, lead, sentence, *, kind=None, profiles=()):
     if 0 in (lead[1], tail[1]):
         flags.append('check_phoneme')
     return dict(transition=kind, pacing_basis=basis, sample_count=count, target_ms=limits,
-                target_frames_at_24=[round(x * 24 / 1000) for x in limits] if limits else None,
+                target_frames=[round(x * fps / 1000) for x in limits] if limits else None,
                 tail_ms=tail[1], lead_ms=lead[1],
                 pause_estimates_ms=totals, flags=flags)
 
 
 def audit_bridges(cut):
+    from speech_edit_engine.timing import record_rate
     sources = {x['source_id']: x for x in cut.get('extractions', [])}
     events = cut['events']
     rows = []
@@ -105,7 +106,7 @@ def audit_bridges(cut):
         try:
             row.update(classify(edge(left, sources[left['source_id']], False),
                                 edge(right, sources[right['source_id']], True), sentence,
-                                kind=kind, profiles=profiles))
+                                kind=kind, profiles=profiles, fps=record_rate(cut)))
         except (KeyError, OSError, RuntimeError, ValueError, TypeError, ZeroDivisionError) as exc:
             row.update(flags=['unmeasured'], reason=str(exc))
         rows.append(row)

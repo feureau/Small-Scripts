@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 from rapidfuzz import fuzz
+from speech_edit_engine.timing import frame_pair, parse_rate
+from speech_edit_engine.speech_review import explained
 
 from speech_edit_engine.align import align_words_to_script, normalize_token, parse_script_lines
 from speech_edit_engine.audio_utils import (
@@ -48,7 +50,7 @@ def detect_hallucination_or_empty_take(
         reasons.append("empty_sidecar_srt")
 
     if norm_text in HALLUCINATION_PHRASES and (script_anchor_hits is None or script_anchor_hits == 0):
-        reasons.append("whisper_outro_hallucination")
+        reasons.append("unanchored_phrase_review")
 
     if words:
         zero_run = 0
@@ -426,6 +428,9 @@ def apply_decisions(
     evidence_path: str | Path,
     out_cutlist_path: str | Path,
     out_findings_path: str | Path | None = None,
+    record_fps=None,
+    output_fps=None,
+    primary_source_id=None,
 ) -> dict[str, Any]:
     """Apply explicit take keep/reject decisions into a canonical mixed-rate cutlist."""
     candidates = read_json(candidates_path)
@@ -437,11 +442,15 @@ def apply_decisions(
     keep_ids: set[str] = set()
     reject_ids: set[str] = set()
     reasons: dict[str, str] = {}
+    annotations = {}
+    pending = []
 
     if decisions_path and Path(decisions_path).exists():
         dec = read_json(decisions_path)
         for item in dec if isinstance(dec, list) else dec.get("decisions", []):
             r = item.get("reason", "")
+            for tid in item.get("keep_take_ids", []) + item.get("reject_take_ids", []):
+                annotations[tid] = {k: item.get(k) for k in ("kind", "review_evidence")}
             for tid in item.get("keep_take_ids", []):
                 keep_ids.add(tid)
                 reasons[tid] = r
@@ -449,12 +458,22 @@ def apply_decisions(
                 reject_ids.add(tid)
                 reasons[tid] = r
 
+    unknown = (keep_ids | reject_ids) - {t["take_id"] for t in takes}
+    if unknown:
+        raise ValueError(f"Unknown take IDs: {sorted(unknown)}")
     events_raw: list[dict[str, Any]] = []
     rejected_events: list[dict[str, Any]] = []
     findings: list[dict[str, Any]] = []
 
     for tk in takes:
         tid = tk["take_id"]
+        annotation = {k: annotations.get(tid, {}).get(k) or tk.get(k) for k in ("kind", "review_evidence")}
+        if tid in reject_ids and (tid in keep_ids or not explained(dict(tk, **annotation, reason=reasons.get(tid)))):
+            pending.append(dict(take_id=tid, source_id=tk["source_id"], src_in=tk["src_in_frame"],
+                                src_out=tk["src_out_frame"], text=tk["text"],
+                                reason="Retained pending review of conflicting or unsupported rejection"))
+            reject_ids.discard(tid)
+            keep_ids.discard(tid)
         if tid in reject_ids and tid not in keep_ids:
             rejected_events.append(
                 {
@@ -463,6 +482,7 @@ def apply_decisions(
                     "src_in": tk["src_in_frame"],
                     "src_out": tk["src_out_frame"],
                     "text": tk["text"],
+                    **annotation,
                     "reason": reasons.get(tid, "rejected_take"),
                 }
             )
@@ -472,9 +492,14 @@ def apply_decisions(
         src = sources_by_id.get(tk["source_id"], {})
         v_info = src.get("video", {})
         rec_audio = src.get("recommended_vocal_input") or {}
-        src_rate = f"{v_info.get('src_rate_num', 24000)}/{v_info.get('src_rate_den', 1001)}"
+        if not (v_info.get("src_rate_num") and v_info.get("src_rate_den")):
+            raise ValueError("Verified source rate required for rate-aware edits")
+        src_rate = f"{v_info['src_rate_num']}/{v_info['src_rate_den']}"
 
         if tid not in keep_ids:
+            if not pending or pending[-1]["take_id"] != tid:
+                pending.append(dict(take_id=tid, source_id=tk["source_id"], src_in=tk["src_in_frame"],
+                                    src_out=tk["src_out_frame"], text=tk["text"], reason="Undecided take retained"))
             findings.append(
                 {
                     "finding_id": f"F_{len(findings) + 1:04d}",
@@ -523,18 +548,43 @@ def apply_decisions(
                 "text": tk["text"],
                 "word_ids": tk["word_ids"],
                 "words": ev_words,
-                "reason": reasons.get(tid, "kept"),
+                **annotation,
+                "reason": "retained pending review" if tid not in keep_ids else reasons.get(tid, "kept"),
             }
         )
 
-    mapped_events = map_cutlist_record_intervals(events_raw)
+    # Only retained presenter events participate. Dict order breaks ties by first appearance.
+    seconds = {}
+    for event in events_raw:
+        sid = event["source_id"]
+        duration = (event["src_out"] - event["src_in"]) / parse_rate(event["src_rate"])
+        seconds[sid] = seconds.get(sid, 0) + duration
+    if not seconds:
+        raise ValueError("No retained A-roll to assemble")
+    if primary_source_id is None:
+        primary_source_id = evidence.get("primary_source_id")
+    if primary_source_id is None:
+        primary_source_id = max(seconds, key=seconds.get)
+    if primary_source_id not in seconds:
+        raise ValueError("Primary source must be a retained A-roll source")
+    primary = parse_rate(next(e["src_rate"] for e in events_raw if e["source_id"] == primary_source_id))
+    record = primary if record_fps is None else parse_rate(record_fps)
+    output = primary if output_fps is None else parse_rate(output_fps)
+    mapped_events = map_cutlist_record_intervals(events_raw, record)
     cutlist: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
-        "record_fps": [24, 1],
+        "primary_source_id": primary_source_id,
+        "primary_fps": frame_pair(primary),
+        "record_fps": frame_pair(record),
+        "output_fps": frame_pair(output),
+        "timing_version": 2,
         "sources": evidence.get("sources", []),
         "extractions": evidence.get("extractions", []),
         "events": mapped_events,
         "rejected_takes": rejected_events,
+        "speech_review_pending": pending,
+        "speech_inventory": [{key: w[key] for key in ("source_id", "word_id", "src_in_frame", "src_out_frame", "raw_text")}
+                             for w in evidence.get("words", [])],
     }
     cutlist["revision_fingerprint"] = compute_revision_fingerprint(cutlist)
     write_json(out_cutlist_path, cutlist)

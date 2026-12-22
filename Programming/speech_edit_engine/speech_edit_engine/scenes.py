@@ -15,11 +15,18 @@ from speech_edit_engine.schemas import SCHEMA_VERSION, write_json
 def detect_video_scenes(
     video_path: str | Path,
     threshold: float = 27.0,
-    min_scene_len: int = 15,
+    min_scene_len: int | None = None,
     out_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Detect shot boundaries using PySceneDetect ContentDetector."""
     vpath = Path(video_path).resolve()
+    from speech_edit_engine.probe import probe_media_file
+    from fractions import Fraction
+    import math
+    video = probe_media_file(vpath, measure_levels=False)["video"]
+    rate = Fraction(video["src_rate_num"], video["src_rate_den"])
+    if min_scene_len is None:
+        min_scene_len = math.ceil(rate * 15 / 24)
     scene_list = detect(str(vpath), ContentDetector(threshold=threshold, min_scene_len=min_scene_len))
     scenes: list[dict[str, Any]] = []
     for idx, (start_tc, end_tc) in enumerate(scene_list):
@@ -37,6 +44,8 @@ def detect_video_scenes(
     result = {
         "schema_version": SCHEMA_VERSION,
         "video_path": str(vpath),
+        "src_fps": str(rate),
+        "min_scene_len": min_scene_len,
         "threshold": threshold,
         "scene_count": len(scenes),
         "scenes": scenes,

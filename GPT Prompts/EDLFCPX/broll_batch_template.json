@@ -1,0 +1,10 @@
+[
+ {
+  "anchor": "<narration phrase to locate in edited_words.json>",
+  "episode_code": "S01E01",
+  "src_in_sec": 0.0,
+  "narration": "<what the narration says at this beat>",
+  "justification": "<why this clip is the right receipt>",
+  "trigger_tag": "Proof Receipt"
+ }
+]

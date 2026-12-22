@@ -27,7 +27,7 @@ For a Shorts marker EDL request, route directly to Phase 1C. Run only the source
 Accept any user input pointing to a project root, a render/output folder (`06_Renders/`, `o/`, `output/`, `v/`, `V/`), a rendered video file, or a specific `<base>.srt` file, and resolve:
 
 1. **Target Output Directory, Video, SEO Directory & Stem (`<out_dir>`, `<seo_dir>`, `<video_path>`, `<base>`):**
-   - Locate the target rendered video (`<base>.mp4` / `.mkv` / `.mov`) and/or root `<base>.srt` (e.g., `1. Godzilla Minus Zero 24p HDR.mp4`, `1. Assembly 24p HDR.srt`, ignoring already-generated `*-en.srt`, `*-zh.srt`, `*-id.srt` language variants). When both `*-top.mp4` and `*-bot.mp4` exist in `06_Renders/`, default to `*-top.mp4` unless the user specifies otherwise.
+   - Locate the target rendered video (`<base>.mp4` / `.mkv` / `.mov`) and/or root `<base>.srt` (e.g., `1. Godzilla Minus Zero 24p HDR.mp4`, `1. Assembly 24p HDR.srt`, ignoring already-generated `*-en.srt`, `*-zh.srt`, `*-id.srt` language variants). When both `*-top.mp4` and `*-bot.mp4` exist in `06_Renders/`, default to `*-top.mp4` unless the user specifies otherwise. When paired `Horz`/`Vert` (case-insensitive) renders share identical timing, omit the `Horz`/`Vert` suffix on shared subtitle files (`<base_without_horz_vert>.srt`, `-en.srt`, `-zh.srt`, `-id.srt`) so one subtitle set serves both renders, while preserving the exact target render stem on SEO deliverables.
    - Resolve `<seo_dir>`: in a numbered project, use or create `07_SEO/` with covers under `07_SEO/Thumbnails/` and save root `.srt` deliverables in `<out_dir>` (`06_Renders/`) and root multi-platform SEO deliverables (`-youtube.txt`, `-youtube.json`, `-bilibili.txt`, `-bsky.txt`, `-instagram.txt`, `-patreon.txt`, `-tiktok.txt`, `-tumblr.txt`) in `07_SEO/`. Otherwise set `<seo_dir>` equal to `<out_dir>` (or when the user explicitly requests saving SEO beside the video).
    - Detect any *existing* mirrored output folders in the project (e.g., `output/`, `o/`, `v/`) so deliverables are mirrored cleanly at the end—**never create new unused sibling folders** (especially never invent an `o/` folder if none exists).
 2. **Transcripts & Ground-Truth Reference Inputs (`<proj_dir>` / `01_Docs/` / `03_Transcripts/` / `04_Timelines/Markers/`):**
@@ -88,9 +88,11 @@ Run the translations requested for this release. For an unspecified multilingual
 1. **Simplified Chinese (`-zh` suffix ONLY—never `-cn`):**
    - Load and execute: `../SRT_Translate_ZH.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SRT_Translate_ZH.md`)
    - Output: `<base>-zh.srt`
-2. **Colloquial Indonesian (`-id` suffix):**
-   - Load and execute: `../SRT_Translate_ID_Colloquial.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SRT_Translate_ID_Colloquial.md`)
-   - Output: `<base>-id.srt`
+2. **Indonesian (`-id` suffix):**
+   - Default (Colloquial Indonesian): Load and execute `../SRT_Translate_ID_Colloquial.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SRT_Translate_ID_Colloquial.md`).
+   - Pirated-DVD Parody (when the user requests "DVD" / "DVD SRT"): Load and execute `../translate_id.md` (`f:\GitHub\Small-Scripts\GPT Prompts\translate_id.md`) with one consistent absurd phonetic-pun alias table across the full SRT.
+   - VCD Parody (when the user requests "VCD" / "VCD SRT"): Load and execute `../translate_id - VCD.md` (`f:\GitHub\Small-Scripts\GPT Prompts\translate_id - VCD.md`).
+   - Output: `<base>-id.srt` (or `<base_without_horz_vert>-id.srt` for paired `Horz`/`Vert` renders).
 
 ---
 
@@ -128,9 +130,9 @@ For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use t
 
 ### OPTIONAL PHASE 3B: CHAPTER-SPLIT SHORTS (IF PRESENT OR REQUESTED)
 
-1. **Rendered Shorts Subfolders (`1440p/`, `1080p/`, `Shorts/` present, e.g. `1080p/HDR/en/` or `1080p/SDR/en/`):**
-   - When multiple render variants coexist in the same Shorts folder (e.g., `Hybrid_Duo_Horz_Stacked_HD_` vs `Vertical_Hybrid_Duo_Seam_Hardsub_HD_`), enumerate the actual video files in the requested folder and apply the requested variant filter to their stems. Exclude standalone outros and sign-offs regardless of duration or subtitle availability unless explicitly requested. Preserve substantive clips that include a sign-off.
-   - Route English HDR Shorts to YouTube and English SDR Shorts to TikTok and Instagram by default. Honor narrower requests and explicit platform selections. For each eligible render use its complete filename stem, including numbering, punctuation, and variant tokens. Run only the applicable steps below.
+1. **Rendered Shorts Subfolders (`2160p/`, `1440p/`, `1080p/`, `Shorts/` present, e.g. `2160p/HDR/en/`, `1080p/HDR/en/`, or `1080p/SDR/en/`):**
+   - When multiple render variants or full-length videos coexist in the same Shorts folder (e.g., `Hybrid_Duo_Horz_Stacked_HD_` vs `Vertical_Hybrid_Duo_Seam_Hardsub_HD_`, or a full-length horizontal render inside `1080p/SDR/en/`), enumerate the actual video files in the requested folder and apply the requested variant filter to their stems. Exclude full-length horizontal renders and standalone outros/sign-offs regardless of duration or subtitle availability unless explicitly requested. Preserve substantive clips that include a sign-off.
+   - Route English HDR Shorts to YouTube and English SDR Shorts to TikTok and Instagram by default. Honor narrower requests and explicit platform selections (including TikTok/Instagram for HDR Shorts or YouTube JSON for 2160p/1080p Shorts). For each eligible render use its complete filename stem, including numbering, punctuation, and variant tokens; in Windows automation scripts, use extended-length paths (`\\?\...`) whenever full output paths approach or exceed `260` characters. Run only the applicable steps below.
      - If a Short `.mp4`/`.mkv` lacks a local `.srt`, run `./SEO_Transcribe_Video.md` on that Short first.
      - Call `./SEO_yt_Short.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_yt_Short.md`) and `./SEO_yt_JSON.md` (`mode=short`) → save uploader sidecar directly in the Shorts folder as `<short_stem>-youtube.json` *(and save `<short_stem>-youtube_shorts.txt` beside it when full 5-block copy is requested; use `mode=short` only for an actual intended YouTube Short—a horizontal chapter excerpt is not automatically eligible because its folder is called Shorts)*.
      - Call `./SEO_Tiktok.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_Tiktok.md`) → save inside `<shorts_dir>/tiktok/<short_stem>-tiktok.txt`.
@@ -147,9 +149,9 @@ For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use t
 
 Do not generate thumbnails merely because this metadata pipeline is running. When the user includes thumbnail generation in the task, read and follow ../Thumbnail/SEO_Thumbnail_Long.md or ../Thumbnail/SEO_Thumbnail_Short.md as appropriate, together with ./YouTube_Packaging_Common.md. Pass the approved or provisional title concepts through the shared packaging brief. Keep the selected/default title synchronized with the text and JSON sidecars. Follow the child's current export profile, testing mode, and revision budget; do not insert a cover frame or edit a video from a thumbnail task.
 
-### PHASE 3D: YOUTUBE VIDEO QUIZ (COMPLETE SET OR EXPLICIT REQUEST)
+### OPTIONAL PHASE 3D: YOUTUBE VIDEO QUIZ (ONLY WHEN EXPLICITLY REQUESTED)
 
-For the complete release set or an explicit video quiz request, load and follow `./YouTube_video-quiz-prompt.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\YouTube_video-quiz-prompt.md`) using the finished `<base>-en.srt` for timing and the episode or other source material for fact checks when available. Save the English copy sheet as `<seo_dir>/<base>-youtube-quiz.html`. Verify ten questions with seven functioning copy fields each.
+Do not generate a video quiz merely because the SEO pipeline is running. When the user explicitly requests a YouTube video quiz, load and follow `./YouTube_video-quiz-prompt.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\YouTube_video-quiz-prompt.md`) using the finished `<base>-en.srt` for timing and the episode or other source material for fact checks when available. Save the English copy sheet as `<seo_dir>/<base>-youtube-quiz.html`. Verify ten questions with seven functioning copy fields each.
 
 ---
 

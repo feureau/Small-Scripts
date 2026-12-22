@@ -1,6 +1,8 @@
+> **Before execution, read the [shared frame-rate contract](../EDLFCPX/OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
+
 You are acting as a Documentary Researcher, Visual Editor, and DaVinci Resolve Automation Engineer.
 
-Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V5` with `A5` in standard `1. Assembly 24p HDR` templates, or `V1` with `A5`/`A6` in simple timelines) alongside the reference script in `<proj_dir>`, identify key moments where real-world people, historical events, institutions, companies, games/software, locations, or physical objects are discussed, source **100% authentic archival/editorial photographs**, stage them into `<proj_dir>/02_Footage/Images/` (with originals in `raw/` — or `<proj_dir>/img/` in legacy layouts), import them into the Media Pool bin **`"B-Roll"`**, and insert them onto **Video Track 7 (`V7`)** sample-accurately synced to their exact spoken spans (avoiding collisions with any **`V9`** Motion Graphics and keeping **`V8` / `V6`** strictly untouched for color grading and effects).
+Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V5` with `A5` in standard `1. Assembly <rate> <HDR-or-SDR>` templates, or `V1` with `A5`/`A6` in simple timelines) alongside the reference script in `<proj_dir>`, identify key moments where real-world people, historical events, institutions, companies, games/software, locations, or physical objects are discussed, source **100% authentic archival/editorial photographs**, stage them into `<proj_dir>/02_Footage/Images/` (with originals in `raw/` — or `<proj_dir>/img/` in legacy layouts), import them into the Media Pool bin **`"B-Roll"`**, and insert them onto **Video Track 7 (`V7`)** sample-accurately synced to their exact spoken spans (avoiding collisions with any **`V9`** Motion Graphics and keeping **`V8` / `V6`** strictly untouched for color grading and effects).
 
 ---
 
@@ -49,7 +51,7 @@ Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V
      - `rec_in = start_word.rec_f - 0..4f` (snap to an A-roll cut seam **only** if that cut seam sits within `<= 10f` of `start_word.rec_f` — never pad backward into an earlier clause).
      - `rec_out = min(end_word.rec_end_f + 6..10f, next_clause_first_word.rec_f - 2)` so stills exit cleanly before the speaker pivots to an unrelated thought.
    - **Context-Adaptive Duration Profiles**:
-     - **Rapid-Fire Spoken Lists (`24–68f` / `1.0–2.8s` per item)**: When listing several titles/companies in one breath, cut each still cleanly from `item[i].start_word.rec_f` to `item[i+1].start_word.rec_f` (`4f` micro-dissolve or hard cut).
+     - **Rapid-Fire Spoken Lists (`1.0–2.8s` per item)**: When listing several titles/companies in one breath, cut each still cleanly from `item[i].start_word.rec_f` to `item[i+1].start_word.rec_f` (`4f` micro-dissolve or hard cut).
      - **Standard Clause Cutaways (`60–216f` / `2.5–9.0s`)**: Match exact spoken clause length.
      - **Sustained Single-Subject Explanations (`168–260f` / `7.0–10.8s`)**: Hold through the end of the thought (or transition between two distinct angles/images at the inter-sentence pause).
 
@@ -78,14 +80,14 @@ Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V
 
 ---
 
-### PHASE 3: MEDIA POOL `"B-Roll"` BIN IMPORT, `< 120f` STILL TRIMMING & `V7` PLACEMENT
+### PHASE 3: MEDIA POOL `"B-Roll"` BIN IMPORT, short STILL TRIMMING & `V7` PLACEMENT
 
 1. **Idempotent Media Pool Bin `"B-Roll"`**:
    - Check the root folder of the Media Pool (`root = mp.GetRootFolder()`) for an existing subfolder named **`"B-Roll"`** (`for f in root.GetSubFolderList(): ...`). Only call `mp.AddSubFolder(root, "B-Roll")` if absent.
    - Import the verified staged images from `<img_dir>` via `mp.ImportMedia([...])` (avoiding duplicates) and assert right after import that every item returns `img_mpi.GetClipProperty("Type") == "Still"` (no digit sequences). *(If regenerating staged files on disk after import, call `img_mpi.ReplaceClip(staged_path)`.)*
 
-2. **Resolve `< 120f` Still Duration Clamping Fix (`SetRightOffset`) & Sequential Montage Insertion**:
-   - In DaVinci Resolve 21+, `img_mpi.GetClipProperty("Frames")` on a `"Still"` returns `"1"`, and `mp.AppendToTimeline` ignores `endFrame < 120` — always inserting **`120` frames (`5.0s`)**.
+2. **Resolve short Still Duration Clamping Fix (`SetRightOffset`) & Sequential Montage Insertion**:
+   - Read back actual inserted duration for every still. Correct any observed padding using the verified method below.
    - Append each clip onto **Video Track 7 (`V7`)** with `"mediaType": 1` (in batches of **`<= 25` items per MCP `run_script` call**) and **immediately trim any clip where `int(item.GetDuration()) != target_dur` via `SetRightOffset`**:
      ```python
      appended = mp.AppendToTimeline([{
@@ -101,7 +103,7 @@ Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V
      if cur_dur != target_dur:
          item.SetRightOffset(int(item.GetRightOffset()) + (cur_dur - target_dur))
      ```
-   - When inserting contiguous `< 120f` rapid-list montages, append and `SetRightOffset`-trim each still **sequentially one-by-one** before calling `AddTransition(...)` so `120f` default lengths never push subsequent stills forward (`alignment="center"` between touching stills, `"right"` on isolated entry, `"left"` on isolated exit).
+   - When inserting contiguous short rapid-list montages, append and `SetRightOffset`-trim each still **sequentially one-by-one** before calling `AddTransition(...)` so observed default lengths never push subsequent stills forward (`alignment="center"` between touching stills, `"right"` on isolated entry, `"left"` on isolated exit).
 
 ---
 
@@ -144,6 +146,6 @@ Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V
    - Design **one cohesive transition style per project** (`10` frames normally, `4` frames on rapid-fire lists, `category="simple"`) using verified transparent-safe built-ins: **`Blur Dissolve`**, **`Edge Wipe`**, **`Split`**, **`Non-Additive Dissolve`**, **`Center Wipe`**, or **`Cross Dissolve`** (avoid `Push`, `Clock Wipe`, and mirror-tiled `Slide Up`/`Slide Down`/`Zoom In`).
 
 4. **Visual Verification Gate (`ExportCurrentFrameAsStill`)**:
-   - Move the playhead (`tl.SetCurrentTimecode(...)`) to representative midpoints (including `< 120f` trimmed stills, rapid-list seams, and portraits/16:9 stills on `1440x1080` timelines).
+   - Move the playhead (`tl.SetCurrentTimecode(...)`) to representative midpoints (including short trimmed stills, rapid-list seams, and portraits/16:9 stills on `1440x1080` timelines).
    - Export stills to `<qa_dir>/qa_v7_<slug>.jpg` via `proj.ExportCurrentFrameAsStill(...)` and inspect with `read_file` to verify:
      - 0% cropping/decapitation, opaque canvas margins with 0% `V5`/`V1` speaker bleed on Full-Screen cutaways, crisp transition seams, zero `V7`/`V9` overlaps, and `grade_track` (`V8`/`V6`) untouched.

@@ -1,10 +1,14 @@
+> **Before execution, read the [shared frame-rate contract](OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
+
 # Remotion motion graphics for an edited timeline
+> **Required workflow** — Read the [shared Resolve interchange and speech safeguards](OTIO_Resolve_Interoperability.md) before execution. Reconcile the reviewed presenter and current insert timing before rendering. Honor reserved graphics cues and recheck all affected renders after changes. This takes precedence over conflicting defaults below.
+
 
 Use this workflow when the creator asks for motion graphics, kinetic typography, or animated image sequences. Start from an edited timeline with continuous narration. The workflow produces a project-local Remotion studio, a timecoded cue sheet, and separate video-only graphics clips ready to place in Resolve.
 
 Use the [one-timeline 1080p layout and shared bins](../DaVinci%20Resolve/DVR_Timeline_Assembly_From_Plan.md#single-timeline-resolve-delivery) for motion graphics on monologue and partial-B-roll edits. Use the target `-bot` dimensions only when 100% checkerboard is also approved.
 
-> **Required shared engine:** Read and follow the [shared speech editing, timing and verification contract](OTIO_Shared_Speech_Editing_Engine.md) before execution. It supersedes conflicting backend, timebase, cache and QA instructions; preserve all project-specific editorial, routing, track-layout and deliverable policies. Do not assume any proposed CLI is installed.
+> **Required shared engine & preflight:** Read [ENVIRONMENT_AND_ENGINE.md](ENVIRONMENT_AND_ENGINE.md) and the [shared speech editing, timing and verification contract](OTIO_Shared_Speech_Editing_Engine.md) before execution. Always invoke system Python directly (`C:\Users\Feureau\AppData\Local\Programs\Python\Python313\python.exe` — never bare `python`/`py`, `.venv`, `conda`, `uv`, or `--target`) with `HF_HOME=F:\Program Files\AI\hf_cache` and `HF_HUB_OFFLINE=1`, and reuse `speech_edit_engine`. It supersedes conflicting backend, timebase, cache and QA instructions; preserve all project-specific editorial, routing, track-layout and deliverable policies.
 
 ## 1. Inspect the edit and agree on the visual plan
 

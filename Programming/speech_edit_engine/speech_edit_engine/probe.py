@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from speech_edit_engine.schemas import SCHEMA_VERSION, write_json
-from speech_edit_engine.timing import NTSC_23976, parse_rate
+from speech_edit_engine.timing import parse_rate
 
 
 def compute_head_tail_sha256(path: Path, chunk_bytes: int = 65536) -> str:
@@ -153,7 +153,7 @@ def probe_media_file(
         "ffprobe",
         "-v",
         "error",
-        "-count_packets",
+
         "-show_entries",
         "format=duration,start_time:stream=index,codec_type,codec_name,r_frame_rate,avg_frame_rate,time_base,start_pts,start_time,width,height,sample_rate,channels,channel_layout,nb_read_packets",
         "-of",
@@ -169,14 +169,14 @@ def probe_media_file(
     audio_streams = [s for s in streams if s.get("codec_type") == "audio"]
 
     v0 = video_streams[0] if video_streams else {}
-    src_rate = parse_rate(v0.get("r_frame_rate", "24000/1001")) if v0 else NTSC_23976
-    total_packets = int(v0.get("nb_read_packets") or 0)
+    src_rate = parse_rate(v0["r_frame_rate"] if v0.get("r_frame_rate") not in (None, "0/0") else v0["avg_frame_rate"])
+    from speech_edit_engine.clocks import scan_video
+    scan = scan_video(path, src_rate, v0["time_base"])
     duration_sec = float(fmt.get("duration") or 0.0)
-    if total_packets <= 0 and duration_sec > 0:
-        total_packets = int(round(duration_sec * float(src_rate)))
+
 
     video_start_time = float(v0.get("start_time") or 0.0)
-    ntsc_flag = abs(float(src_rate) - 23.976023976) < 0.01
+    ntsc_flag = src_rate.denominator == 1001
 
     audio_info: list[dict[str, Any]] = []
     preceding_channels = 0
@@ -238,7 +238,7 @@ def probe_media_file(
             "time_base": v0.get("time_base"),
             "start_pts": v0.get("start_pts"),
             "start_time_sec": video_start_time,
-            "total_src_frames": total_packets,
+            **scan,
         },
         "total_embedded_audio_channels": preceding_channels,
         "audio_streams": audio_info,
