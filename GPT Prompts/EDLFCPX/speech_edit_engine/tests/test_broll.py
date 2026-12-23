@@ -260,6 +260,26 @@ class TestCopyrightSafeAndAntiRepeat(unittest.TestCase):
         self.assertIsNotNone(res)
         self.assertEqual(res[0]["scene_id"], "VALID_KEY")
 
+    def test_search_library_subtitles_and_allocate_non_overlapping_window(self):
+        lib = {
+            "S03E05": {
+                "subtitles": [
+                    {"start_ms": 866400, "end_ms": 868800, "text": "Vassago is incredible at drawing sigils"},
+                    {"start_ms": 890000, "end_ms": 892100, "text": "And this one's named Franklin."},
+                ]
+            }
+        }
+        hits = broll.search_library_subtitles(lib, "S03E05", r"franklin", window_sec=(880.0, 900.0))
+        self.assertEqual(len(hits), 1)
+        self.assertAlmostEqual(hits[0]["start_s"], 890.0)
+
+        used = {}
+        t1 = broll.allocate_non_overlapping_window(used, "S03E05", 890.0, 3.0, 1600.0)
+        t2 = broll.allocate_non_overlapping_window(used, "S03E05", 890.0, 3.0, 1600.0)
+        self.assertEqual(t1, 890.0)
+        self.assertIsNotNone(t2)
+        self.assertGreaterEqual(broll.interval_gap_sec(t1, t1 + 3.0, t2, t2 + 3.0, 1.0), 2.6)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -41,7 +41,7 @@ Reuse verified source metadata beside the library in _Editorial/<stable-source-i
 
 ## Resolve OTIO preflight
 
-Run from Programming/speech_edit_engine. All custom OTIO writers must call speech_edit_engine.resolve_otio.write_resolve(timeline, output, pool=None) or send a draft through the separate-output command. Keep native absolute Windows paths and exact basenames including Unicode, square brackets, punctuation and repeated spaces. Use JSON escaping only. Reserve RFC-encoded file URIs for XML formats that require them. Never validate a Resolve OTIO by decoding its paths first.
+Run from EDLFCPX/speech_edit_engine. All custom OTIO writers must call speech_edit_engine.resolve_otio.write_resolve(timeline, output, pool=None) or send a draft through the separate-output command. Keep native absolute Windows paths and exact basenames including Unicode, square brackets, punctuation and repeated spaces. Use JSON escaping only. Reserve RFC-encoded file URIs for XML formats that require them. Never validate a Resolve OTIO by decoding its paths first.
 
 ~~~powershell
 python -m speech_edit_engine.resolve_otio draft.otio --output ready.otio

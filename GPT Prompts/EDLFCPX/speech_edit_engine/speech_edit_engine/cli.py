@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--extract", required=True, help="extract_manifest.json path")
     p_tr.add_argument("--out", required=True, help="Output speech_evidence.json path")
     p_tr.add_argument("--legacy-cache", help="Optional whisper_words_cache.json adapter path")
-    p_tr.add_argument("--model", default="deepdml/faster-whisper-large-v3-turbo-ct2", help="Faster Whisper model ID")
+    p_tr.add_argument("--model", default="nvidia/parakeet-tdt-0.6b-v3", help="ASR model ID (default: nvidia/parakeet-tdt-0.6b-v3; or Faster Whisper ID)")
     p_tr.add_argument("--language", default="en", help="Language code")
     p_tr.add_argument("--fixes", help="Optional *_whisper_fixes.json path")
 
@@ -205,6 +205,16 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--cutlist")
     check.add_argument("--fps")
     check.add_argument("--frames", type=int)
+
+    # 22. assemble-resolve
+    p_ar = sub.add_parser("assemble-resolve", help="Assemble cutlist (+ optional minimal B-roll) in DaVinci Resolve")
+    p_ar.add_argument("--project-dir", required=True, help="Project root directory")
+    p_ar.add_argument("--cutlist", required=True, help="Final cutlist JSON path")
+    p_ar.add_argument("--broll-plan", help="Optional minimal B-roll plan JSON path")
+    p_ar.add_argument("--drt", help="Optional override .drt template path")
+    p_ar.add_argument("--sdr", action="store_true", help="Use SDR template instead of default HDR")
+    p_ar.add_argument("--obs-channel", type=int, default=11, help="1-based OBS narration channel (default 11)")
+    p_ar.add_argument("--broll-gain-db", type=float, default=-96.0, help="B-roll A3 clip gain in dB (default -96.0)")
     return parser
 
 
@@ -399,6 +409,18 @@ def main(argv: list[str] | None = None) -> int:
         _print_json(res)
         if not res["gate_ok"]:
             return 2
+    elif args.command == "assemble-resolve":
+        from speech_edit_engine.resolve_assembly import assemble_resolve_project
+        res = assemble_resolve_project(
+            args.project_dir,
+            args.cutlist,
+            broll_plan_path=args.broll_plan,
+            drt_path=args.drt,
+            hdr=not args.sdr,
+            obs_channel=args.obs_channel,
+            broll_gain_db=args.broll_gain_db,
+        )
+        _print_json(res)
     return 0
 
 

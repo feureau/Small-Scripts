@@ -316,6 +316,56 @@ class ParakeetBackend:
             "token_timestamps": tok_ts,
         }
 
+    def transcribe_chunks(
+        self,
+        wav_path: str | Path,
+        chunks: list[dict[str, Any]],
+        language: str = "en",
+        padding_sec: float = 0.25,
+    ) -> dict[str, Any]:
+        """Transcribe RMS-isolated <=10s chunks from a 16 kHz mono WAV using FP32 Parakeet."""
+        audio, sr = sf.read(str(wav_path), dtype="float32", always_2d=False)
+        if audio.ndim > 1:
+            audio = audio[:, 0]
+
+        pad_samples = int(round(padding_sec * sr))
+        pad_zeros = np.zeros(pad_samples, dtype=np.float32)
+        all_words: list[dict[str, Any]] = []
+
+        for ch in chunks:
+            s_sec = float(ch["start_sec"])
+            e_sec = float(ch["end_sec"])
+            s_idx = max(0, int(round(s_sec * sr)))
+            e_idx = min(len(audio), int(round(e_sec * sr)))
+            if e_idx <= s_idx:
+                continue
+            padded = np.concatenate([pad_zeros, audio[s_idx:e_idx].astype(np.float32), pad_zeros])
+            res = self.transcribe_slice(padded, sr=sr, offset_sec=s_sec - padding_sec)
+            for w in res["words"]:
+                w_start = max(0.0, float(w["start_sec"]))
+                w_end = max(w_start, float(w["end_sec"]))
+                all_words.append(
+                    {
+                        "raw_text": w["raw_text"],
+                        "start_sec": round(w_start, 6),
+                        "end_sec": round(w_end, 6),
+                        "confidence": w.get("confidence"),
+                        "hallucination_flagged": False,
+                    }
+                )
+
+        self.vram_stats = get_vram_stats()
+        return {
+            "backend": "parakeet_tdt_v3",
+            "model_id": self.model_id,
+            "compute_type": self.dtype,
+            "package_version": self.transformers_version,
+            "vram_stats": self.vram_stats,
+            "words": all_words,
+            "segments": [],
+            "flags": [],
+        }
+
     def transcribe_wav_windows(
         self,
         wav_path: str | Path,

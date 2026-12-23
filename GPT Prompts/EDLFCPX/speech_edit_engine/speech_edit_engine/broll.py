@@ -935,6 +935,57 @@ def split_long_gaps_contextual(
     return work
 
 
+def search_library_subtitles(
+    library_index: dict[str, Any],
+    episode_code: str,
+    pattern: str,
+    *,
+    window_sec: tuple[float, float] | None = None,
+) -> list[dict[str, Any]]:
+    """Return subtitle hits matching ``pattern`` in ``library_index[episode_code]``."""
+    info = library_index.get(episode_code) or {}
+    rx = re.compile(pattern, re.IGNORECASE)
+    hits: list[dict[str, Any]] = []
+    for sub in info.get("subtitles", []):
+        st_s = float(sub["start_ms"]) / 1000.0
+        en_s = float(sub["end_ms"]) / 1000.0
+        if window_sec is not None and not (float(window_sec[0]) <= st_s <= float(window_sec[1])):
+            continue
+        txt = str(sub.get("text", ""))
+        if rx.search(txt):
+            hits.append({"start_s": st_s, "end_s": en_s, "text": txt})
+    return hits
+
+
+def allocate_non_overlapping_window(
+    used_ranges: dict[str, list[tuple[float, float]]],
+    episode_code: str,
+    w_start_s: float,
+    dur_s: float,
+    ep_ceil_s: float,
+    *,
+    min_gap_s: float = 2.6,
+    step_s: float = 2.8,
+) -> float | None:
+    """Find the earliest start >= w_start_s with >= min_gap_s separation from used ranges."""
+    ep_used = used_ranges.setdefault(episode_code, [])
+    cursor_s = max(0.0, float(w_start_s))
+    for _ in range(300):
+        cand_in = round(cursor_s, 3)
+        cand_out = cand_in + float(dur_s)
+        if cand_out > float(ep_ceil_s):
+            return None
+        conflict = any(
+            interval_gap_sec(cand_in, cand_out, u_in, u_out, 1.0) < min_gap_s
+            for u_in, u_out in ep_used
+        )
+        if not conflict:
+            ep_used.append((cand_in, cand_out))
+            return cand_in
+        cursor_s += step_s
+    return None
+
+
 def gate_broll_export(
     plan: dict[str, Any],
     cutlist: dict[str, Any],
@@ -948,6 +999,7 @@ def gate_broll_export(
     max_clip_s: float | None = None,
     excluded_patterns: tuple[str, ...] | list[str] | None = None,
     check_media_exists: bool = False,
+    max_camera_stretch_s: float | None = None,
 ) -> dict[str, Any]:
     """Read back exported OTIO+XML and cross-check every cue frame-exact (the ALL-GREEN gate).
 
@@ -1053,6 +1105,12 @@ def gate_broll_export(
         missing_srcs = sorted({str(c["source_path"]) for c in cues if not Path(str(c["source_path"])).exists()})
         if missing_srcs:
             fails.append(f"missing media files: {len(missing_srcs)} ({missing_srcs[0]})")
+
+    if max_camera_stretch_s is not None:
+        cov = plan.get("coverage_stats") or compute_coverage_stats(cues, total, float(record_rate(cutlist)))
+        stretch = float(cov.get("longest_camera_stretch_s", 0.0))
+        if stretch > float(max_camera_stretch_s):
+            fails.append(f"longest_camera_stretch_s {stretch:.1f}s > {float(max_camera_stretch_s):.1f}s")
 
     return {"ok": not fails, "failures": fails, "cue_count": len(cues), "total_rec_frames": total}
 

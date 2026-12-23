@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from speech_edit_engine.align import normalize_token
-from speech_edit_engine.asr_backends import FasterWhisperBackend
+from speech_edit_engine.asr_backends import FasterWhisperBackend, ParakeetBackend
 from speech_edit_engine.audio_utils import compute_rms_envelope_5ms, compute_thresholds, detect_speech_chunks
 from speech_edit_engine.schemas import SCHEMA_VERSION, read_json, write_json
 from speech_edit_engine.timing import NTSC_23976, parse_rate, to_decimal_str
@@ -26,16 +26,25 @@ def _load_whisper_fixes(fixes_path: str | Path | None) -> dict[str, str]:
     return {str(k).lower(): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
 
+def _resolve_backend(model_id: str) -> tuple[Any, str, str, str]:
+    """Instantiate Parakeet (default) or FasterWhisper backend from model_id."""
+    norm = (model_id or "").strip().lower()
+    if norm in ("", "default", "parakeet") or "parakeet" in norm:
+        resolved_id = "nvidia/parakeet-tdt-0.6b-v3" if norm in ("", "default", "parakeet") else model_id
+        return ParakeetBackend(model_id=resolved_id, local_files_only=True), "parakeet_tdt_v3", resolved_id, "float32"
+    return FasterWhisperBackend(model_id=model_id, compute_type="float16", local_files_only=True), "faster_whisper", model_id, "float16"
+
+
 def transcribe_sources(
     probe_manifest_path: str | Path,
     extract_manifest_path: str | Path,
     out_evidence_path: str | Path,
     out_legacy_cache_path: str | Path | None = None,
-    model_id: str = "deepdml/faster-whisper-large-v3-turbo-ct2",
+    model_id: str = "nvidia/parakeet-tdt-0.6b-v3",
     language: str = "en",
     whisper_fixes_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Run RMS-chunked Faster Whisper baseline and emit speech_evidence.json + legacy adapter."""
+    """Run RMS-chunked CUDA ASR (Parakeet TDT v3 default) and emit speech_evidence.json + legacy adapter."""
     probe_data = read_json(probe_manifest_path)
     extract_data = read_json(extract_manifest_path)
     fixes = _load_whisper_fixes(whisper_fixes_path)
@@ -43,7 +52,7 @@ def transcribe_sources(
     src_by_id = {s["source_id"]: s for s in probe_data.get("sources", [])}
     ext_by_id = {e["source_id"]: e for e in extract_data.get("extractions", [])}
 
-    backend = FasterWhisperBackend(model_id=model_id, compute_type="float16", local_files_only=True)
+    backend, backend_name, resolved_model_id, compute_type = _resolve_backend(model_id)
 
     words_out: list[dict[str, Any]] = []
     chunks_out: list[dict[str, Any]] = []
@@ -104,9 +113,9 @@ def transcribe_sources(
                     "hallucination_flagged": w.get("hallucination_flagged", False),
                     "phones": None,
                     "alignment_provenance": {
-                        "backend": "faster_whisper",
-                        "model_id": model_id,
-                        "compute_type": "float16",
+                        "backend": backend_name,
+                        "model_id": resolved_model_id,
+                        "compute_type": compute_type,
                     },
                 }
                 words_out.append(w_entry)
@@ -149,9 +158,9 @@ def transcribe_sources(
         "schema_version": SCHEMA_VERSION,
         "cache_key": cache_key,
         "asr_backend": {
-            "name": "faster_whisper",
-            "model_id": model_id,
-            "compute_type": "float16",
+            "name": backend_name,
+            "model_id": resolved_model_id,
+            "compute_type": compute_type,
             "language": language,
         },
         "sources": probe_data.get("sources", []),

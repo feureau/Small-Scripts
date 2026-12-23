@@ -13,13 +13,13 @@ $env:HF_HUB_OFFLINE = "1"
 & "C:\Users\Feureau\AppData\Roaming\Tools\ffmpeg.exe" -version | Select-Object -First 1
 ```
 
-If `speech_edit_engine.__file__` does **not** resolve inside `F:\GitHub\Small-Scripts\Programming\speech_edit_engine`, stop and fix `PYTHONPATH` — **never** re-implement the engine under `D:\Programming\` or `<proj_dir>`.
+If `speech_edit_engine.__file__` does **not** resolve inside `F:\GitHub\Small-Scripts\GPT Prompts\EDLFCPX\speech_edit_engine`, stop and fix `PYTHONPATH` — **never** re-implement the engine under `D:\Programming\` or `<proj_dir>`.
 
 ## Canonical Paths
 
 | Component | Path | Notes |
 |---|---|---|
-| **Canonical Speech Engine** | `F:\GitHub\Small-Scripts\Programming\speech_edit_engine` | 26-module package, 51+ unit tests. Already editable-installed in Python 3.13 (`python -m speech_edit_engine`). **NEVER** create a duplicate under `D:\Programming\`. |
+| **Canonical Speech Engine** | `F:\GitHub\Small-Scripts\GPT Prompts\EDLFCPX\speech_edit_engine` | 26-module package, 51+ unit tests. Already editable-installed in Python 3.13 (`python -m speech_edit_engine`). **NEVER** create a duplicate under `D:\Programming\`. |
 | **Python 3.13 Interpreter** | `C:\Users\Feureau\AppData\Local\Programs\Python\Python313\python.exe` | System Python — already has `opentimelineio 0.18.1`, `torch 2.13.0+cu130`, `faster-whisper 1.2.1`, `ctranslate2`, `transformers`, and `speech_edit_engine` installed. |
 | **HuggingFace Model Cache** | `F:\Program Files\AI\hf_cache` (`HF_HOME`) | Already caches `deepdml/faster-whisper-large-v3-turbo-ct2`, `Systran/faster-whisper-large-v3`, `medium.en`, `base.en`, `tiny.en`, and `nvidia/parakeet-tdt-0.6b-v3`. Always set `HF_HUB_OFFLINE=1` and `local_files_only=True`. |
 | **FFmpeg** | `C:\Users\Feureau\AppData\Roaming\Tools\ffmpeg.exe` | Not on PATH; pass explicitly or via `env.tool("ffmpeg")`. |
@@ -42,7 +42,7 @@ Every project run **MUST** keep all temporary/scratch files, plus copies of the 
 
 ## Guardrails Learned from Production Runs (Doomsday)
 
-1. **Always check `import speech_edit_engine` first** — verify it resolves to `F:\GitHub\Small-Scripts\Programming\speech_edit_engine` before writing any custom pipeline code.
+1. **Always check `import speech_edit_engine` first** — verify it resolves to `F:\GitHub\Small-Scripts\GPT Prompts\EDLFCPX\speech_edit_engine` before writing any custom pipeline code.
 2. **OBS Multi-Track Mapping:** `OBS Track N == ffmpeg stream index N` (no off-by-one). For 6-track OBS MKVs, Track 6 is stream 6 (quiet raw mic, `-36..-42 dB` RMS, time-aligned at 0 ms); always peak-normalise in memory before ASR.
 3. **Parakeet + Whisper Cross-Check:** Run Parakeet TDT v3 in **FP32** with proper chunk-overlap deduplication, and cross-check against Whisper (`<= 10.0s` RMS-isolated chunks) so dropped/collapsed chunks or stretched tokens are caught before cutting.
 4. **Pause Trimming:** Never rely solely on unbroken 5 ms RMS valleys to detect dead air — breaths and mic clicks break long pauses into sub-threshold fragments. Cross-check ASR word gaps against RMS energy.

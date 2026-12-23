@@ -4,7 +4,7 @@ Each library item needs native src_fps (e.g. "24000/1001"), decoded total_frames
 
 # B-roll pipeline usage (speech_edit_engine)
 
-> Canonical copy lives here in `GPT Prompts/EDLFCPX` alongside the pipeline specs. **Read [ENVIRONMENT_AND_ENGINE.md](ENVIRONMENT_AND_ENGINE.md) first** — always invoke `C:\Users\Feureau\AppData\Local\Programs\Python\Python313\python.exe` directly (no bare `python`/`py`, no `.venv`/`uv`/`--target`) with `HF_HOME=F:\Program Files\AI\hf_cache` and `HF_HUB_OFFLINE=1`. The Blitzo project paths below are a worked example; swap in your own project dir, cutlist, library index, and ceilings. Engine implementation: `speech_edit_engine/broll.py` in `F:\GitHub\Small-Scripts\Programming\speech_edit_engine`.
+> Canonical copy lives here in `GPT Prompts/EDLFCPX` alongside the pipeline specs. **Read [ENVIRONMENT_AND_ENGINE.md](ENVIRONMENT_AND_ENGINE.md) first** — always invoke `C:\Users\Feureau\AppData\Local\Programs\Python\Python313\python.exe` directly (no bare `python`/`py`, no `.venv`/`uv`/`--target`) with `HF_HOME=F:\Program Files\AI\hf_cache` and `HF_HUB_OFFLINE=1`. The Blitzo project paths below are a worked example; swap in your own project dir, cutlist, library index, and ceilings. Engine implementation: `speech_edit_engine/broll.py` in `F:\GitHub\Small-Scripts\GPT Prompts\EDLFCPX\speech_edit_engine`.
 
 The B-roll intercut workflow is now a first-class engine module (`speech_edit_engine.broll`),
 exposed as five CLI subcommands. Run from any shell with the engine on PYTHONPATH.
@@ -39,7 +39,9 @@ For feature films / copyrighted TV (where blind timestamp sweeps cause wrong-cha
 - Use `propagate_atom_context(...)` (`~45s` horizon) for pronoun continuations and `split_long_gaps_contextual(...)` (`max_gap_s=20.0`) instead of left-to-right bucket cutoffs.
 - Use `chain_beat_to_micro_clips(...)` to split clause-safe beats into varied `1.70s–3.40s` (`<= 3.50s`) word-snapped clips.
 - Use `allocate_non_overlapping_slot(...)` to rotate across verified scene pools with `>= 2.2s` true interval separation (`interval_gap_sec`), avoiding modulo wraparound collisions.
-- Validate via `check_broll_repetitions(...)` and `gate_broll_export(..., check_overlaps=True, window_clips=5, copyright_safe=True, excluded_patterns=("do not use",), check_media_exists=True)`.
+- Use `search_library_subtitles(library_index, episode_code, pattern, window_sec=...)` to anchor `src_in_sec` to exact subtitle timestamps rather than blind window stepping.
+- Use `allocate_non_overlapping_window(used_ranges, episode_code, w_start_s, dur_s, ep_ceil_s, min_gap_s=2.6, step_s=2.8)` to rotate across verified scene windows with safe separation (`> 2.2s`).
+- Validate via `check_broll_repetitions(...)` and `gate_broll_export(..., check_overlaps=True, window_clips=5, copyright_safe=True, excluded_patterns=("do not use",), check_media_exists=True, max_camera_stretch_s=25.0)`.
 
 ## Relocation
 

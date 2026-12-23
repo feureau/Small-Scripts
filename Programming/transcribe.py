@@ -5,12 +5,13 @@ Production-Grade Transcription Pipeline
 Default backend: faster-whisper (large-v3-turbo) on CUDA.
 
 Changelog v5:
-- Default model: deepdml/faster-whisper-large-v3-turbo-ct2 (alias: "turbo").
-  Aliases: default / turbo -> turbo, large-v2, large-v3, distil, medium, small,
+- Default model: nvidia/parakeet-tdt-0.6b-v3 (aliases: default, parakeet).
+  Other aliases: turbo, large-v2, large-v3, distil, medium, small,
            qwen3-asr-0.6b, qwen3-asr-1.7b.
 - Smart compute type: float16 on CUDA, auto-fallback to int8 on CUBLAS errors.
 - Strict GPU/CUDA enforcement: exits on CPU-only environments.
 - Optional Qwen3-ASR backend (env: QWEN_ASR_ALIGNER). Never falls back to Whisper.
+- Use -m parakeet for NVIDIA Parakeet TDT v3 (Transformers with ParakeetForTDT).
 - Audio pipeline stages: isolate (Demucs), enhance (dynaudnorm),
   cl (compressor+limiter).
   IMPORTANT: "cl" is appended to the pipeline by default in main(); there is
@@ -98,8 +99,10 @@ from faster_whisper import WhisperModel
 from pyannote.audio import Pipeline
 
 # --- Configuration ---
+DEFAULT_MODEL_KEY = "nvidia/parakeet-tdt-0.6b-v3"
 MODEL_ALIASES = {
-    "default": "deepdml/faster-whisper-large-v3-turbo-ct2", 
+    "parakeet": DEFAULT_MODEL_KEY,
+    "default": DEFAULT_MODEL_KEY,
     "large-v2": "large-v2",
     "large-v3": "large-v3",
     "turbo": "deepdml/faster-whisper-large-v3-turbo-ct2",
@@ -110,7 +113,6 @@ MODEL_ALIASES = {
     "qwen3-asr-1.7b": "Qwen/Qwen3-ASR-1.7B"
 }
 
-DEFAULT_MODEL_KEY = "deepdml/faster-whisper-large-v3-turbo-ct2" # CHANGED
 DEFAULT_TASK = "transcribe"
 DEFAULT_VAD_THRESHOLD = 0.1
 DEFAULT_VAD_MIN_SILENCE_MS = 300
@@ -265,6 +267,8 @@ def log_event(message: str):
         pass
 
 def resolve_model_backend(model_path: str) -> str:
+    if model_path == MODEL_ALIASES["parakeet"]:
+        return "parakeet"
     if isinstance(model_path, str) and model_path.lower().startswith("qwen/"):
         return "qwen"
     return "whisper"
@@ -999,7 +1003,22 @@ def ensure_model_loaded(model_alias):
     else:
         compute_type = PREFERRED_COMPUTE_TYPE
 
-    if backend == "whisper":
+    if backend == "parakeet":
+        from huggingface_hub import snapshot_download
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        from transformers import ParakeetForTDT, ParakeetProcessor
+
+        print(f"Loading Parakeet '{model_path}' on {device}...")
+        try:
+            source = snapshot_download(model_path, local_files_only=True)
+        except LocalEntryNotFoundError:
+            source = model_path
+        processor = ParakeetProcessor.from_pretrained(source)
+        model = ParakeetForTDT.from_pretrained(source).to(device).eval()
+        transcription_model = (processor, model)
+        current_model_path = model_path
+        current_model_backend = backend
+    elif backend == "whisper":
         print(f"🚀 Loading Whisper model '{model_path}' on {device} ({compute_type})...")
         print("   ⏳ If this is first run for this model, it may download model files.")
         log_event(f"ensure_model_loaded backend=whisper path={model_path} device={device} compute_type={compute_type}")
@@ -1060,6 +1079,53 @@ def ensure_model_loaded(model_alias):
             current_qwen_aligner = qwen_aligner
         except Exception as e:
             raise RuntimeError(f"Failed to load Qwen model '{model_path}': {e}") from e
+
+@torch.inference_mode()
+def transcribe_parakeet(source, language):
+    from faster_whisper.audio import decode_audio
+
+    processor, model = transcription_model
+    rate = 16000
+    audio = decode_audio(source, sampling_rate=rate)
+    duration = len(audio) / rate
+    segments = []
+    # Give boundary words context on both sides. Each window owns words by midpoint.
+    stride = 30 * rate
+    for left in tqdm(range(0, len(audio), stride), desc="Parakeet"):
+        start = max(0, left - 2 * rate)
+        chunk = audio[start:left + stride + 2 * rate]
+        inputs = processor(chunk, sampling_rate=rate, return_tensors="pt")
+        output = model.generate(**inputs.to(model.device))
+        _, offsets = processor.decode(
+            output.sequences.cpu(), durations=output.durations.cpu(), skip_special_tokens=True
+        )
+        words = []
+        space = True
+        for part in offsets[0]:
+            token = part["token"]
+            if token.strip():
+                begin = start / rate + part["start"]
+                end = min(duration, start / rate + part["end"])
+                if space or token[0].isspace():
+                    # The subtitle formatter concatenates words with their leading spaces.
+                    words.append({"word": " " + token.strip(), "start": begin, "end": end})
+                else:
+                    words[-1]["word"] += token.strip()
+                    words[-1]["end"] = end
+            space = token.endswith(" ")
+        kept = []
+        for word in words:
+            midpoint = (word["start"] + word["end"]) / 2
+            if left / rate <= midpoint < (left + stride) / rate and word["start"] < duration:
+                word["end"] = min(duration, max(word["end"], word["start"] + 0.08))
+                kept.append(word)
+        if kept:
+            segments.append({
+                "start": kept[0]["start"], "end": kept[-1]["end"],
+                "text": "".join(w["word"] for w in kept).strip(), "words": kept,
+            })
+    return {"segments": segments, "duration": duration, "language": language}
+
 
 def resegment_by_phrase(data: dict, pause_split_s: float = DEFAULT_PHRASE_PAUSE_SPLIT_S) -> dict:
     """Re-segment transcription data so each SRT entry contains one complete phrase/sentence.
@@ -1355,6 +1421,22 @@ def apply_diarization(wav_path: str, segments_data: dict, hf_token: str) -> dict
         torch.cuda.empty_cache()
 
     return segments_data
+
+def export_word_srt(data: dict, path: str) -> bool:
+    cues = []
+    for segment in data.get("segments", []):
+        for word in segment.get("words", []):
+            text = (word.get("word") or "").strip()
+            if not text:
+                continue
+            start = max(0.0, word["start"])
+            end = max(start + 0.002, word["end"])
+            cues.append({"start": start, "end": end, "text": text})
+    if not cues and any(seg.get("text", "").strip() for seg in data.get("segments", [])):
+        print("   No word timestamps available for word SRT.")
+        return False
+    return convert_data_to_srt({"segments": cues}, path)
+
 
 def convert_data_to_srt(data: dict, srt_path: str):
     try:
@@ -2313,6 +2395,10 @@ def run_transcription(file_path: str, args: argparse.Namespace) -> tuple[bool, s
         return {"segments": merged_segments}
 
     def try_transcribe(vad_filt):
+        if backend == "parakeet":
+            # Whisper's CUDA 12 DLLs can conflict with PyTorch's cuDNN on Windows.
+            with torch.backends.cudnn.flags(enabled=False) if os.name == "nt" else contextlib.nullcontext():
+                return transcribe_parakeet(transcription_source, args.lang)
         if backend == "qwen":
             return try_transcribe_qwen(vad_filt)
         return try_transcribe_whisper(vad_filt)
@@ -2351,14 +2437,14 @@ def run_transcription(file_path: str, args: argparse.Namespace) -> tuple[bool, s
                     log_event(f"fallback model={fb} failed error={fb_e}\n{traceback.format_exc()}")
                     pass
         else:
-            return False, f"Qwen transcription failed: {e}"
+            return False, f"{backend.capitalize()} transcription failed: {e}"
 
     if not cleaned_data: return False, "Transcription failed"
 
     detected_lang = cleaned_data.get("language") or args.lang
     detected_dur = float(cleaned_data.get("duration") or 0.0) or get_audio_duration_seconds(transcription_source)
 
-    if args.rescue_missed and not args.vad_filter:
+    if args.rescue_missed and (not args.vad_filter or backend == "parakeet"):
         print("   >> Rescue pass skipped (primary VAD is already off; a second pass would be identical).")
     elif args.rescue_missed:
         print("   🛟 Running rescue pass (no Whisper VAD) for quiet/missed lines...")
@@ -2460,6 +2546,14 @@ def run_transcription(file_path: str, args: argparse.Namespace) -> tuple[bool, s
             print(f"   🧩 Word JSON: {json_path}")
 
     success = convert_data_to_srt(cleaned_data, final_srt_path)
+    result_message = final_srt_path
+    if success and getattr(args, "word_srt", False):
+        word_path = os.path.splitext(final_srt_path)[0] + "_words.srt"
+        success = export_word_srt(word_source_data, word_path)
+        if success:
+            print(f"   Word SRT: {word_path}")
+        else:
+            result_message = f"Failed to export word SRT: {word_path}"
     if success and getattr(args, "seo", False) and (detected_lang or "").split("-")[0].lower() == "en":
         en_srt_path = os.path.join(os.path.dirname(final_srt_path), f"{base_name}-en.srt")
         if os.path.abspath(en_srt_path) != os.path.abspath(final_srt_path):
@@ -2473,7 +2567,7 @@ def run_transcription(file_path: str, args: argparse.Namespace) -> tuple[bool, s
                 if os.path.exists(tmp): os.remove(tmp)
             except Exception: pass
 
-    return success, final_srt_path
+    return success, result_message
 
 def main():
     global PREFERRED_COMPUTE_TYPE
@@ -2485,9 +2579,9 @@ def main():
     parser.add_argument(
         "-m", "--model", type=str, default=None,
         help=(
-            "Model alias/path. Supported aliases: "
+            "Model alias/path (default: parakeet). Supported aliases: "
             "default, large-v2, large-v3, turbo, distil, medium, small, "
-            "qwen3-asr-0.6b, qwen3-asr-1.7b"
+            "parakeet (NVIDIA TDT v3, automatic language), qwen3-asr-0.6b, qwen3-asr-1.7b"
         )
     )
     parser.add_argument("--model-delete", type=str, help="Delete downloaded cache for a model alias/id and exit")
@@ -2536,6 +2630,7 @@ def main():
     parser.add_argument("--demucs_shifts", type=int, default=2)
     parser.add_argument("--initial-prompt", type=str, default=None, help="Initial prompt text (or @path/to/file.txt) for Whisper proper nouns/style")
     parser.add_argument("--hotwords", type=str, default=None, help="Boosted hotwords string (or @path/to/file.txt) for faster-whisper")
+    parser.add_argument("--word-srt", action="store_true", help="Also write <name>_words.srt with one timed word per cue")
     parser.add_argument("--word-json", nargs="?", const="__AUTO__", default=None, help="Export word-level timestamps JSON (auto path if omitted, or specify .json file/dir)")
     parser.add_argument("--whisperx-align", action=argparse.BooleanOptionalAction, default=None, help="Refine word timestamps via WhisperX wav2vec2 phoneme forced alignment")
     parser.add_argument("--normalize-peak", type=float, default=None, help="Linear peak gain target in dBFS (e.g. -3.0) before transcription without dynamic compression")
@@ -2611,9 +2706,13 @@ def main():
             args.word_json = "__AUTO__"
     else:
         if args.model is None:
-            args.model = DEFAULT_MODEL_KEY
+            args.model = "large-v3" if args.high_quality else DEFAULT_MODEL_KEY
         if args.whisperx_align is None:
             args.whisperx_align = False
+
+    if resolve_model_alias(args.model) == MODEL_ALIASES["parakeet"]:
+        if args.task != "transcribe" or args.high_quality:
+            parser.error("Parakeet supports transcription only. --high-quality requires Whisper.")
 
     if args.high_quality:
         args.model = "large-v3"

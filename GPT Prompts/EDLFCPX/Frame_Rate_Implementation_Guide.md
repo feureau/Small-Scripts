@@ -1,6 +1,6 @@
 # Implementing mixed frame rates across the video editing pipeline
 
-**Implementation update** — Use the [active runtime contract](OTIO_Frame_Rate_Contract.md) and [engine commands](../../Programming/speech_edit_engine/README.md) for current behavior. The design below includes proposals beyond the implemented CFR path.
+**Implementation update** — Use the [active runtime contract](OTIO_Frame_Rate_Contract.md) and [engine commands](speech_edit_engine/README.md) for current behavior. The design below includes proposals beyond the implemented CFR path.
 
 ## Qualification record
 
@@ -32,7 +32,7 @@ Use arbitrary positive rational rates in calculations. Establish a capability ta
 
 **Repository map** (paths relative to this guide)
 
-- [Engine](../../Programming/speech_edit_engine/speech_edit_engine/) and [tests](../../Programming/speech_edit_engine/tests/). Run commands from the package root one level above the Python modules.
+- [Engine](speech_edit_engine/speech_edit_engine/) and [tests](speech_edit_engine/tests/). Run commands from the package root one level above the Python modules.
 - [Shared speech contract](OTIO_Shared_Speech_Editing_Engine.md), [Resolve interoperability](OTIO_Resolve_Interoperability.md), [B-roll usage](BROLL_PIPELINE_USAGE.md) and [prompt installation](README_Update.md).
 - [Direct Resolve prompts](../DaVinci%20Resolve/), [templates and presets](../../DaVinci%20Resolve/).
 - Installed Resolve developer documentation under `C:\ProgramData\Blackmagic Design\DaVinci Resolve\Support\Developer\Scripting\`, especially README.md and DaVinciResolveScript.pyi. Check against the actual running version.
@@ -356,7 +356,7 @@ Audit active documents and code for 24, 23.976, 24000, 86400, 29f, 44f, 120f, fr
 Run in a working engine environment with its existing dependencies. These are suggested commands for implementation. The guide itself does not install dependencies or run the production pipeline.
 
 ```powershell
-Set-Location 'F:\GitHub\Small-Scripts\Programming\speech_edit_engine'
+Set-Location 'F:\GitHub\Small-Scripts\GPT Prompts\EDLFCPX\speech_edit_engine'
 python -B -m speech_edit_engine --help
 python -B -m pytest -q -p no:cacheprovider
 ```
