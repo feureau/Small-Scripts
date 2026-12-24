@@ -3623,6 +3623,18 @@ def find_chapter_edls(video_path, suffix_filter, ignore_video_suffix=""):
     return list(matches.values())
 
 
+def get_active_edl_suffix_filter(triggers):
+    """Return active EDL suffix filter string, or '' when disabled or blank."""
+    if not isinstance(triggers, dict):
+        return ""
+    edl_filter = (triggers.get("edl_suffix_filter") or "").strip()
+    if not edl_filter:
+        return ""
+    if not bool(triggers.get("edl_trigger_enabled", True)):
+        return ""
+    return edl_filter
+
+
 def job_display_name(job):
     edl = job.get("chapter_edl_path")
     suffix = job.get("chapter_edl_suffix")
@@ -4868,6 +4880,7 @@ class VideoProcessorApp:
         self.trigger_source_orient_filter_var = tk.StringVar(value=TRIGGER_ORIENT_ANY)
         self.trigger_duo_bot_orient_filter_var = tk.StringVar(value=TRIGGER_ORIENT_ANY)
         self.trigger_require_chapters_var = tk.BooleanVar(value=DEFAULT_TRIGGER_REQUIRE_CHAPTERS)
+        self.trigger_edl_enable_var = tk.BooleanVar(value=False)
         self.trigger_edl_suffix_var = tk.StringVar(value="")
         self.output_suffix_override_var = tk.StringVar(value="")
         self.output_suffix_override_var.trace_add("write",
@@ -6539,13 +6552,21 @@ class VideoProcessorApp:
         row2_1d = ttk.Frame(row2)
         edl_row = ttk.Frame(row2)
         edl_row.pack(fill=tk.X, pady=2)
-        ttk.Label(edl_row, text="Chapter EDL suffix:").pack(side=tk.LEFT)
-        edl_entry = ttk.Entry(edl_row, textvariable=self.trigger_edl_suffix_var, width=32)
-        edl_entry.pack(side=tk.LEFT, padx=5)
-        ToolTip(edl_entry, "Blank: embedded chapters as usual. Enter comma-separated suffixes "
-                "(e.g. -shorts,-shorts-3min), default for an unsuffixed EDL, or * for all. "
-                "Each matching companion EDL creates its own chapter-render job. "
-                "With video/subtitle triggers enabled, requires a matching EDL as well.")
+        self.trigger_edl_enable_cb = ttk.Checkbutton(
+            edl_row, text="Chapter EDL suffix:",
+            variable=self.trigger_edl_enable_var,
+            command=self._sync_trigger_edl_state)
+        self.trigger_edl_enable_cb.pack(side=tk.LEFT)
+        self.trigger_edl_entry = ttk.Entry(edl_row, textvariable=self.trigger_edl_suffix_var, width=32)
+        self.trigger_edl_entry.pack(side=tk.LEFT, padx=5)
+        self._sync_trigger_edl_state()
+        _edl_tooltip = (
+            "Enable or disable Chapter EDL triggering for this preset (unchecking keeps the suffix list saved).\n"
+            "When enabled: enter comma-separated suffixes (e.g. -shorts,-shorts-3min), default for an unsuffixed EDL, or * for all.\n"
+            "Each matching companion EDL creates its own chapter-render job. "
+            "With video/subtitle triggers enabled, requires a matching EDL as well.")
+        ToolTip(self.trigger_edl_enable_cb, _edl_tooltip)
+        ToolTip(self.trigger_edl_entry, _edl_tooltip)
         row2_1d.pack(fill=tk.X, pady=2)
         ttk.Label(row2_1d, text="Source/Top Orient:").pack(side=tk.LEFT, padx=(0, 4))
         self.trigger_source_orient_combo = ttk.Combobox(
@@ -9611,6 +9632,11 @@ class VideoProcessorApp:
         self._last_orientation = orientation
         self._update_selected_jobs("orientation", "subtitle_alignment", "burn_subtitles")
 
+    def _sync_trigger_edl_state(self):
+        if hasattr(self, "trigger_edl_entry"):
+            self.trigger_edl_entry.config(
+                state="normal" if self.trigger_edl_enable_var.get() else "disabled")
+
     def _resolve_to_top_sibling(self, video_path, triggers=None):
         if not video_path:
             return video_path
@@ -11346,7 +11372,11 @@ class VideoProcessorApp:
             TRIGGER_DUO_BOT_ORIENT_REVERSE.get(_bot_orient_val, TRIGGER_ORIENT_ANY))
         self.trigger_require_chapters_var.set(
             bool(triggers.get("require_chapters", DEFAULT_TRIGGER_REQUIRE_CHAPTERS)))
-        self.trigger_edl_suffix_var.set(triggers.get("edl_suffix_filter") or "")
+        _edl_val = triggers.get("edl_suffix_filter") or ""
+        self.trigger_edl_enable_var.set(
+            bool(triggers.get("edl_trigger_enabled", bool(_edl_val.strip()))))
+        self.trigger_edl_suffix_var.set(_edl_val)
+        self._sync_trigger_edl_state()
         self.output_suffix_override_var.set(preset['options'].get("output_suffix_override", ""))
         self.current_preset_var.set(preset_name)
         selected_indices = self.job_listbox.curselection()
@@ -11464,6 +11494,7 @@ class VideoProcessorApp:
             "duo_bot_orientation_filter": TRIGGER_DUO_BOT_ORIENT_LOOKUP.get(
                 self.trigger_duo_bot_orient_filter_var.get(), "any"),
             "require_chapters": bool(self.trigger_require_chapters_var.get()),
+            "edl_trigger_enabled": bool(self.trigger_edl_enable_var.get()),
             "edl_suffix_filter": self.trigger_edl_suffix_var.get().strip(),
         }
         self.preset_manager.save_preset(name, options, triggers)
@@ -11619,14 +11650,15 @@ class VideoProcessorApp:
                 else:
                     vt = "Never"
             scan_s = bool(trig.get('on_scan_subs', False))
-            if vt != "Never" or scan_s or trig.get("edl_suffix_filter"):
+            active_edl = get_active_edl_suffix_filter(trig)
+            if vt != "Never" or scan_s or active_edl:
                 active_preset_summaries.append(
                     f"'{p_name}' [fmt={p['options'].get('output_format')}, "
                     f"source_hdr_filter={trig.get('source_hdr_filter', 'any')!r}, "
                     f"src_orient={trig.get('source_orientation_filter', 'any')!r}, "
                     f"bot_orient={trig.get('duo_bot_orientation_filter', 'any')!r}, "
                     f"require_chapters={bool(trig.get('require_chapters', False))}, "
-                    f"edl_suffix={trig.get('edl_suffix_filter')!r}, "
+                    f"edl_enabled={bool(active_edl)}, edl_suffix={active_edl!r}, "
                     f"video_trigger={vt!r}, video_exclude={trig.get('video_exclude_suffix')!r}, "
                     f"on_scan_subs={scan_s}, "
                     f"suffix_mode={s_mode!r}, suffix_filter={s_filter!r}, "
@@ -11670,6 +11702,15 @@ class VideoProcessorApp:
                     print(f"  [WARN] Unsaved GUI change detected on preset '{curr_gui_preset}': "
                           f"GUI duo_bot_orientation_filter is '{gui_bot_or}', but saved preset has "
                           f"'{saved_trig.get('duo_bot_orientation_filter', 'any')}'. Click 'Save Preset' to persist!")
+            if hasattr(self, 'trigger_edl_enable_var'):
+                gui_edl_en = bool(self.trigger_edl_enable_var.get())
+                saved_edl_en = bool(saved_trig.get(
+                    "edl_trigger_enabled",
+                    bool((saved_trig.get("edl_suffix_filter") or "").strip())))
+                if gui_edl_en != saved_edl_en:
+                    print(f"  [WARN] Unsaved GUI change detected on preset '{curr_gui_preset}': "
+                          f"GUI edl_trigger_enabled is {gui_edl_en}, but saved preset has "
+                          f"{saved_edl_en}. Click 'Save Changes' to persist!")
         print("=" * 78)
 
         files_processed_count = 0
@@ -11731,7 +11772,7 @@ class VideoProcessorApp:
                     else:
                         video_trigger = "Never"
                 on_scan_subs = bool(triggers.get('on_scan_subs', False))
-                edl_filter = (triggers.get("edl_suffix_filter") or "").strip()
+                edl_filter = get_active_edl_suffix_filter(triggers)
                 is_active_preset = (video_trigger != "Never") or on_scan_subs or bool(edl_filter)
                 is_curr_selected = (preset_name == curr_gui_preset)
 
@@ -12020,7 +12061,7 @@ class VideoProcessorApp:
     def _create_job_entry(self, video_path, subtitle_path, options, preset_name, display_tag, allow_auto_detect_subs=True):
         preset = self.preset_manager.get_preset(preset_name) if preset_name else None
         triggers = preset.get("triggers", {}) if preset else {}
-        edl_filter = (triggers.get("edl_suffix_filter") or "").strip()
+        edl_filter = get_active_edl_suffix_filter(triggers)
         if not edl_filter:
             return int(self._create_single_job_entry(video_path, subtitle_path, options, preset_name,
                                                     display_tag, allow_auto_detect_subs))
@@ -12243,7 +12284,11 @@ class VideoProcessorApp:
                 if hasattr(self, 'trigger_require_chapters_var'):
                     self.trigger_require_chapters_var.set(
                         bool(triggers.get("require_chapters", DEFAULT_TRIGGER_REQUIRE_CHAPTERS)))
-                self.trigger_edl_suffix_var.set(triggers.get("edl_suffix_filter") or "")
+                _edl_val = triggers.get("edl_suffix_filter") or ""
+                self.trigger_edl_enable_var.set(
+                    bool(triggers.get("edl_trigger_enabled", bool(_edl_val.strip()))))
+                self.trigger_edl_suffix_var.set(_edl_val)
+                self._sync_trigger_edl_state()
         else:
             self.current_preset_var.set("")
             self.update_gui_from_job_options(selected_job)
@@ -12276,7 +12321,9 @@ class VideoProcessorApp:
                 self.trigger_duo_bot_orient_filter_var.set(TRIGGER_ORIENT_ANY)
             if hasattr(self, 'trigger_require_chapters_var'):
                 self.trigger_require_chapters_var.set(False)
+            self.trigger_edl_enable_var.set(False)
             self.trigger_edl_suffix_var.set("")
+            self._sync_trigger_edl_state()
         self._suppress_subtitle_path_trace = True
         self.subtitle_path_var.set(selected_job.get('subtitle_path') or "")
         self._suppress_subtitle_path_trace = False
