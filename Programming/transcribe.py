@@ -857,12 +857,35 @@ def export_word_timestamps_json(
                 "words": seg_words,
             })
 
+        dur = float(word_source_data.get("duration") or 0.0)
+        if dur <= 0.0:
+            for candidate_src in (source_file, audio_source):
+                if candidate_src and os.path.isfile(candidate_src):
+                    dur = get_audio_duration_seconds(candidate_src)
+                    if dur > 0.0:
+                        break
+        dur = round(dur, 3)
+
+        source_fp = None
+        if source_file and os.path.isfile(source_file):
+            try:
+                st = os.stat(source_file)
+                source_fp = {
+                    "file": os.path.basename(source_file),
+                    "size": st.st_size,
+                    "mtime": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+                    "duration": dur if dur > 0.0 else None,
+                }
+            except Exception:
+                source_fp = None
+
         payload = {
             "source_file": os.path.abspath(source_file),
             "audio_source": os.path.abspath(audio_source) if audio_source else None,
+            "source_fingerprint": source_fp,
             "model": model_name,
             "language": word_source_data.get("language") or None,
-            "duration": round(float(word_source_data.get("duration") or 0.0), 3),
+            "duration": dur,
             "aligned_with_whisperx": bool(aligned_with_whisperx),
             "word_count": len(flat_words),
             "words": flat_words,
@@ -1147,18 +1170,59 @@ def resegment_by_phrase(data: dict, pause_split_s: float = DEFAULT_PHRASE_PAUSE_
     # Flatten all words from all segments, merging subword fragments
     # (e.g. " 2" + "%", " AI" + "-associated") that lack leading whitespace
     # so word counts and token normalization operate on true whole words.
+    # Safeguard: if NO token across the input starts with whitespace (e.g.
+    # after reloading a stripped _words.json), treat every token as a word.
+    raw_tokens = [
+        dict(w)
+        for seg in data.get('segments', [])
+        for w in seg.get('words', [])
+        if w.get('word', '') and w.get('word', '').strip()
+    ]
+    has_leading_space = any(w['word'][0].isspace() for w in raw_tokens)
+
+    merged_words = []
+    for w in raw_tokens:
+        raw = w.get('word', '')
+        if merged_words and has_leading_space and not raw[0].isspace():
+            prev_w = merged_words[-1]
+            prev_w['word'] = prev_w['word'] + raw
+            prev_w['end'] = max(float(prev_w.get('end', 0.0)), float(w.get('end', 0.0)))
+        else:
+            merged_words.append(w)
+
+    # Post-alignment cleanup:
+    # 1. Split fused comma tokens like "figures,Junker" or "45.9%,whether"
+    #    (only when comma is followed by a letter so numbers like "1,000" stay intact).
+    # 2. Collapse consecutive identical bare-word stutters/echoes (e.g. "this This", "which which").
     all_words = []
-    for seg in data.get('segments', []):
-        for w in seg.get('words', []):
-            raw = w.get('word', '')
-            if not raw or not raw.strip():
-                continue
-            if all_words and not raw[0].isspace():
-                prev_w = all_words[-1]
-                prev_w['word'] = prev_w['word'] + raw
-                prev_w['end'] = max(float(prev_w.get('end', 0.0)), float(w.get('end', 0.0)))
-            else:
-                all_words.append(dict(w))
+    for w in merged_words:
+        txt = w['word'].strip()
+        m = re.fullmatch(r"([^\s,]+,)([A-Za-z][^\s]*)", txt)
+        parts = [m.group(1), m.group(2)] if m else [txt]
+        if len(parts) == 2:
+            s_t = float(w.get('start', 0.0))
+            e_t = float(w.get('end', s_t))
+            mid = round((s_t + e_t) / 2.0, 3)
+            w1 = dict(w); w1['word'] = ' ' + parts[0]; w1['end'] = mid
+            w2 = dict(w); w2['word'] = ' ' + parts[1]; w2['start'] = mid
+            candidates = [w1, w2]
+        else:
+            w1 = dict(w); w1['word'] = ' ' + parts[0]
+            candidates = [w1]
+
+        for cw in candidates:
+            if all_words:
+                prev_txt = all_words[-1]['word'].strip()
+                curr_txt = cw['word'].strip()
+                if (
+                    re.fullmatch(r"[A-Za-z]+", prev_txt)
+                    and re.fullmatch(r"[A-Za-z]+", curr_txt)
+                    and prev_txt.lower() == curr_txt.lower()
+                    and (float(cw.get('start', 0.0)) - float(all_words[-1].get('end', 0.0))) <= 0.35
+                ):
+                    all_words[-1]['end'] = max(float(all_words[-1].get('end', 0.0)), float(cw.get('end', 0.0)))
+                    continue
+            all_words.append(cw)
 
     if not all_words:
         # Some segments can come back without word timestamps.
@@ -1438,6 +1502,94 @@ def export_word_srt(data: dict, path: str) -> bool:
     return convert_data_to_srt({"segments": cues}, path)
 
 
+def audit_subtitle_warnings(segmented_data: dict, word_source_data: dict | None = None, print_alerts: bool = True) -> list[str]:
+    """Non-blocking QA scanner for render/alignment issues to alert the user:
+    1. Repeated-take / duplicate phrase spans (8+ word n-grams >= 10s apart).
+    2. Abrupt mid-sentence cuts before a >= 1.5s gap.
+    3. Numeric/symbol tokens with collapsed durations (< 0.12s).
+    """
+    warnings: list[str] = []
+    segs = segmented_data.get("segments", []) or []
+
+    def _fmt(sec: float) -> str:
+        s = max(0, int(sec))
+        return f"{s // 60:02d}:{s % 60:02d}"
+
+    # 1. Repeated-take detection (8-word n-grams >= 10s apart)
+    token_stream: list[tuple[str, float]] = []
+    for seg in segs:
+        st = float(seg.get("start", 0.0))
+        for tok in (seg.get("text") or "").split():
+            norm = re.sub(r"[^a-z0-9]", "", tok.lower())
+            if norm:
+                token_stream.append((norm, st))
+
+    N = 8
+    seen: dict[tuple[str, ...], float] = {}
+    reported_repeat_ts: list[tuple[float, float]] = []
+    for i in range(len(token_stream) - N + 1):
+        gram = tuple(t for t, _ in token_stream[i : i + N])
+        t_now = token_stream[i][1]
+        if gram in seen:
+            t_prev = seen[gram]
+            if (t_now - t_prev) >= 10.0:
+                if not any(abs(t_prev - p) < 20.0 and abs(t_now - n) < 20.0 for p, n in reported_repeat_ts):
+                    reported_repeat_ts.append((t_prev, t_now))
+                    snippet = " ".join(gram)
+                    warnings.append(
+                        f"Possible repeated take: '{snippet}...' at {_fmt(t_prev)} and {_fmt(t_now)}"
+                    )
+        else:
+            seen[gram] = t_now
+
+    # 2. Abrupt mid-sentence cuts before a long pause (>= 1.5s)
+    weak_cut_words = {
+        "of", "to", "in", "on", "at", "for", "with", "from", "by", "as",
+        "and", "or", "but", "each", "the", "a", "an", "that", "this",
+        "their", "his", "her", "our", "your", "its", "into", "against",
+        "between", "about", "actual", "some", "very",
+    }
+    for i in range(len(segs) - 1):
+        txt = (segs[i].get("text") or "").strip()
+        if not txt or txt[-1] in ".?!\"'":
+            continue
+        gap = float(segs[i + 1].get("start", 0.0)) - float(segs[i].get("end", 0.0))
+        last_word = re.sub(r"[^a-z0-9]", "", txt.split()[-1].lower())
+        if gap >= 1.5 and last_word in weak_cut_words:
+            warnings.append(
+                f"Possible abrupt cut at {_fmt(float(segs[i].get('end', 0.0)))} "
+                f"(gap {gap:.1f}s): \"...{' '.join(txt.split()[-5:])}\""
+            )
+
+    # 3. Collapsed numeric/symbol durations (< 0.12s)
+    src_words: list[dict] = []
+    if word_source_data:
+        for seg in word_source_data.get("segments", []) or []:
+            src_words.extend(seg.get("words", []) or [])
+        if not src_words:
+            src_words = list(word_source_data.get("words", []) or [])
+    short_nums = []
+    for w in src_words:
+        wt = (w.get("word") or "").strip()
+        dur = float(w.get("end", 0.0)) - float(w.get("start", 0.0))
+        if re.search(r"[\d%$]", wt) and dur < 0.12:
+            short_nums.append(f"{wt!r}({dur*1000:.0f}ms@{_fmt(float(w.get('start', 0.0)))})")
+    if short_nums:
+        sample = ", ".join(short_nums[:8])
+        more = f" (+{len(short_nums) - 8} more)" if len(short_nums) > 8 else ""
+        warnings.append(
+            f"Short numeric/symbol durations (<120ms): {len(short_nums)} token(s): {sample}{more}"
+        )
+
+    if print_alerts and warnings:
+        print("\n   ⚠️  [ALERT] Subtitle / Edit QA Warnings:")
+        for msg in warnings:
+            print(f"      - {msg}")
+        print("")
+
+    return warnings
+
+
 def convert_data_to_srt(data: dict, srt_path: str):
     try:
         with open(srt_path, 'w', encoding='utf-8') as f:
@@ -1506,6 +1658,16 @@ def sanitize_subtitle_segments(
             prev = cleaned[-1]
             prev_norm = _normalize_text_for_compare(prev.get("text", ""))
             if norm and norm == prev_norm and (float(seg.get("start", 0.0)) - prev["start"]) <= 1.0:
+                continue
+            # Drop single-word boundary echo cues (e.g. "...agreement." followed by "agreement.")
+            norm_words = norm.split()
+            prev_words = prev_norm.split()
+            if (
+                len(norm_words) == 1
+                and prev_words
+                and norm_words[0] == prev_words[-1]
+                and (float(seg.get("start", 0.0)) - float(prev.get("end", 0.0))) <= 1.0
+            ):
                 continue
 
         if norm and norm == last_norm:
@@ -2546,6 +2708,10 @@ def run_transcription(file_path: str, args: argparse.Namespace) -> tuple[bool, s
             print(f"   🧩 Word JSON: {json_path}")
 
     success = convert_data_to_srt(cleaned_data, final_srt_path)
+    if success:
+        qa_warnings = audit_subtitle_warnings(cleaned_data, word_source_data, print_alerts=True)
+        for _w in qa_warnings:
+            log_event(f"ALERT file={file_path} {_w}")
     result_message = final_srt_path
     if success and getattr(args, "word_srt", False):
         word_path = os.path.splitext(final_srt_path)[0] + "_words.srt"
@@ -2634,7 +2800,7 @@ def main():
     parser.add_argument("--word-json", nargs="?", const="__AUTO__", default=None, help="Export word-level timestamps JSON (auto path if omitted, or specify .json file/dir)")
     parser.add_argument("--whisperx-align", action=argparse.BooleanOptionalAction, default=None, help="Refine word timestamps via WhisperX wav2vec2 phoneme forced alignment")
     parser.add_argument("--normalize-peak", type=float, default=None, help="Linear peak gain target in dBFS (e.g. -3.0) before transcription without dynamic compression")
-    parser.add_argument("--seo", action="store_true", help="SEO pipeline preset: large-v3 + --whisperx-align + --normalize-peak -3.0 + --word-json (no compression/limiter)")
+    parser.add_argument("--seo", action="store_true", help="SEO pipeline preset: parakeet + --whisperx-align + --word-json (no compression/limiter; pass --normalize-peak -3.0 if audio is quiet)")
     parser.add_argument("--debug-log", action=argparse.BooleanOptionalAction, default=False, help="Write detailed per-run debug log")
 
     parser.add_argument("-d", "--diarize", action="store_true", help="Enable speaker diarization via pyannote.audio")
@@ -2697,11 +2863,9 @@ def main():
 
     if args.seo:
         if args.model is None:
-            args.model = "large-v3"
+            args.model = DEFAULT_MODEL_KEY
         if args.whisperx_align is None:
             args.whisperx_align = True
-        if args.normalize_peak is None:
-            args.normalize_peak = -3.0
         if args.word_json is None:
             args.word_json = "__AUTO__"
     else:

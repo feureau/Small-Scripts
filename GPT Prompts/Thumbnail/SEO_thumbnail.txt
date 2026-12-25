@@ -2,6 +2,8 @@ YouTube thumbnail entry point
 
 Read ../SEO/YouTube_Packaging_Common.md from disk first. It owns action modes, source fidelity, visual preferences, reference assignments, generation briefs, export profiles, testing rules, and validation.
 
+For video essays or a named method, apply the shared Video essay thumbnail pipelines section before choosing concepts, counts, typography and filenames. Its creative batch exceptions take precedence over uploader defaults below.
+
 The common file is the authority for shared rules, including creative defaults. If a required shared contract cannot be read, report the gap; do not invent its contents or claim validation against it.
 
 Select the workflow from the user's intended upload and the actual source:

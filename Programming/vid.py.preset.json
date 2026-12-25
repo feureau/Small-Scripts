@@ -20525,6 +20525,14 @@
     },
     "Vertical Crop NVENCC HD - Chapter Split - HDR": {
         "options": {
+            "remux_only": false,
+            "remux_direct": false,
+            "remux_lut": false,
+            "remux_replace": true,
+            "remux_skip": false,
+            "remux_subtitle": false,
+            "remux_hdr": false,
+            "remux_in_place": false,
             "output_mode": "local",
             "resolution": "1080p",
             "upscale_algo": "nvvfx-superres",
@@ -20595,7 +20603,7 @@
             "merged_aspect": "9:16",
             "burn_subtitles": true,
             "override_bitrate": false,
-            "manual_bitrate": "10000",
+            "manual_bitrate": "15000",
             "max_size_mb": "0",
             "max_duration": "0",
             "add_blank_end": false,
@@ -20833,19 +20841,19 @@
             "on_clean_copy_if_subs": false,
             "on_scan_subs": true,
             "auto_detect_subs": false,
-            "suffix_filter": "-en",
+            "suffix_filter": "-en, id",
             "suffix_mode": "include",
             "exclude_suffix_filter": null,
             "video_exclude_suffix": "-top, -bot",
             "duo_top_suffix": "vert",
-            "subtitle_ignore_video_suffix": null,
+            "subtitle_ignore_video_suffix": "horz, vert",
             "duo_bot_suffix": null,
             "source_hdr_filter": "any",
             "source_orientation_filter": "vertical",
             "duo_bot_orientation_filter": "any",
-            "require_chapters": true,
-            "edl_suffix_filter": "",
-            "edl_trigger_enabled": false
+            "require_chapters": false,
+            "edl_trigger_enabled": true,
+            "edl_suffix_filter": "-shorts, -shorts-3min"
         }
     },
     "Vertical Crop NVENCC 4K - Chapter Split - HDR": {

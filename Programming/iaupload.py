@@ -1880,7 +1880,6 @@ def print_requirements():
     print("2. [IDENTIFIER]    Unique URL slug.")
     print("3. [METADATA]      Title, Mediatype, etc.")
     print("-" * 50)
-    input("Press Enter to continue...")
 
 
 def get_input(prompt_text, required=False, default=None, valid_options=None):

@@ -215,6 +215,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ar.add_argument("--sdr", action="store_true", help="Use SDR template instead of default HDR")
     p_ar.add_argument("--obs-channel", type=int, default=11, help="1-based OBS narration channel (default 11)")
     p_ar.add_argument("--broll-gain-db", type=float, default=-96.0, help="B-roll A3 clip gain in dB (default -96.0)")
+
+    # 23. check-repeats
+    p_cr = sub.add_parser("check-repeats", help="Scan edited_words.json for nearby repeated n-grams (mixed-take tails/stumbles)")
+    p_cr.add_argument("--edited-words", required=True, help="edited_words.json path")
+    p_cr.add_argument("--n", type=int, default=3, help="N-gram length (default 3)")
+    p_cr.add_argument("--max-word-dist", type=int, default=20, help="Max word distance between repeats (default 20)")
     return parser
 
 
@@ -270,10 +276,39 @@ def main(argv: list[str] | None = None) -> int:
         _print_json({"word_count": len(res["words"]), "cache_key": res["cache_key"], "out": args.out})
     elif args.command == "align":
         res = run_align(args.evidence, args.script, out_path=args.out)
-        _print_json({"script_recall": res["script_recall"], "matched_lines": res["matched_lines"], "out": args.out})
+        payload = {
+            "script_recall": res["script_recall"],
+            "matched_lines": res["matched_lines"],
+            "total_script_lines": res["total_script_lines"],
+            "low_recall_flag": res["low_recall_flag"],
+            "out": args.out,
+        }
+        if res["low_recall_flag"]:
+            msg = (
+                f"WARNING: low script recall ({res['matched_lines']}/{res['total_script_lines']} = "
+                f"{res['script_recall']:.1%}). Verify the correct teleprompter/script file before editing!"
+            )
+            payload["warning"] = msg
+            print(msg, file=sys.stderr)
+        _print_json(payload)
     elif args.command == "propose-takes":
         res = propose_takes(args.evidence, script_path=args.script, sidecar_srts=args.sidecars, out_path=args.out)
-        _print_json({"take_count": res["take_count"], "cluster_count": len(res["retake_clusters"]), "out": args.out})
+        sa = res.get("script_alignment") or {}
+        payload = {
+            "take_count": res["take_count"],
+            "cluster_count": len(res["retake_clusters"]),
+            "paragraph_repeat_count": len(res.get("paragraph_repeat_flags", [])),
+            "out": args.out,
+        }
+        if sa.get("low_recall_flag"):
+            msg = (
+                f"WARNING: low script recall ({sa.get('matched_lines')}/{sa.get('total_script_lines')} = "
+                f"{sa.get('script_recall', 0.0):.1%}). Verify the correct teleprompter/script file before editing!"
+            )
+            payload["low_recall_flag"] = True
+            payload["warning"] = msg
+            print(msg, file=sys.stderr)
+        _print_json(payload)
     elif args.command == "apply-decisions":
         res = apply_decisions(
             args.candidates,
@@ -421,6 +456,18 @@ def main(argv: list[str] | None = None) -> int:
             broll_gain_db=args.broll_gain_db,
         )
         _print_json(res)
+    elif args.command == "check-repeats":
+        from speech_edit_engine.takes import scan_repeated_ngrams
+        ew = read_json(args.edited_words)
+        hits = scan_repeated_ngrams(
+            ew.get("words", []),
+            n=args.n,
+            max_word_dist=args.max_word_dist,
+            record_fps=float(record_rate(ew)),
+        )
+        _print_json({"repeat_count": len(hits), "hits": hits})
+        if hits:
+            return 2
     return 0
 
 

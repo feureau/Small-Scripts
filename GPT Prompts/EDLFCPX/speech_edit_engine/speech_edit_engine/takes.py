@@ -127,6 +127,108 @@ def detect_tail_to_head_overlaps(
     return overlaps
 
 
+def detect_paragraph_repeats(
+    takes: list[dict[str, Any]],
+    *,
+    min_ngram: int = 5,
+    max_take_gap: int = 30,
+    min_shared_ngrams: int = 2,
+) -> list[dict[str, Any]]:
+    """Detect multi-take / full-paragraph restarts separated by more than a single take boundary.
+
+    Adjacent tail-to-head checks miss restarts where an entire paragraph (several takes)
+    is redone cleanly in the next clip or later block. This indexes normalized word n-grams
+    across takes within `max_take_gap` and groups contiguous repeated spans.
+    """
+    from collections import defaultdict
+
+    gram_hits: dict[tuple[str, ...], list[tuple[int, int]]] = defaultdict(list)
+    take_grams: list[list[tuple[str, ...]]] = []
+    for idx, tk in enumerate(takes):
+        toks = str(tk.get("norm_text", "")).split()
+        grams = [tuple(toks[k : k + min_ngram]) for k in range(max(0, len(toks) - min_ngram + 1))]
+        take_grams.append(grams)
+        seen_in_take: set[tuple[str, ...]] = set()
+        for pos, g in enumerate(grams):
+            if g not in seen_in_take:
+                seen_in_take.add(g)
+                gram_hits[g].append((idx, pos))
+
+    pair_counts: dict[tuple[int, int], list[str]] = defaultdict(list)
+    for g, occs in gram_hits.items():
+        if len(occs) < 2:
+            continue
+        phrase = " ".join(g)
+        for a in range(len(occs)):
+            i1, _ = occs[a]
+            for b in range(a + 1, len(occs)):
+                i2, _ = occs[b]
+                if i1 == i2:
+                    continue
+                gap = i2 - i1
+                if 1 <= gap <= max_take_gap:
+                    pair_counts[(i1, i2)].append(phrase)
+
+    # Keep pairs that meet shared n-gram threshold (or single >= 6-word anchor inside a matched span)
+    matched_pairs = sorted(
+        (i1, i2, phrases)
+        for (i1, i2), phrases in pair_counts.items()
+        if len(phrases) >= min_shared_ngrams
+    )
+    if not matched_pairs:
+        return []
+
+    # Merge contiguous/near-contiguous repeated take pairs into paragraph restart blocks
+    groups: list[dict[str, Any]] = []
+    for i1, i2, phrases in matched_pairs:
+        placed = False
+        for grp in groups:
+            if (
+                i1 <= grp["first_max"] + 3
+                and i1 >= grp["first_min"] - 1
+                and i2 <= grp["repeat_max"] + 3
+                and i2 >= grp["repeat_min"] - 1
+            ):
+                grp["first_min"] = min(grp["first_min"], i1)
+                grp["first_max"] = max(grp["first_max"], i1)
+                grp["repeat_min"] = min(grp["repeat_min"], i2)
+                grp["repeat_max"] = max(grp["repeat_max"], i2)
+                grp["shared_ngrams"] += len(phrases)
+                placed = True
+                break
+        if not placed:
+            groups.append(
+                {
+                    "first_min": i1,
+                    "first_max": i1,
+                    "repeat_min": i2,
+                    "repeat_max": i2,
+                    "shared_ngrams": len(phrases),
+                    "sample_phrase": phrases[0],
+                }
+            )
+
+    results: list[dict[str, Any]] = []
+    for grp in groups:
+        # Exclude trivial overlap where spans literally intersect or are just 1 adjacent pair
+        if grp["first_max"] >= grp["repeat_min"]:
+            continue
+        first_ids = [takes[k]["take_id"] for k in range(grp["first_min"], grp["first_max"] + 1)]
+        repeat_ids = [takes[k]["take_id"] for k in range(grp["repeat_min"], grp["repeat_max"] + 1)]
+        if len(first_ids) == 1 and len(repeat_ids) == 1 and grp["repeat_min"] - grp["first_max"] == 1:
+            continue
+        results.append(
+            {
+                "type": "multi_take_paragraph_repeat",
+                "first_span_take_ids": first_ids,
+                "repeat_span_take_ids": repeat_ids,
+                "shared_ngrams": grp["shared_ngrams"],
+                "sample_phrase": grp["sample_phrase"],
+            }
+        )
+    return results
+
+
 def validate_monotonic_source_order(
     takes: list[dict[str, Any]],
     allowed_pickup_sources: set[str] | None = None,
@@ -403,6 +505,18 @@ def propose_takes(
         window_words=100,
         script_text_norm=script_text_norm,
     )
+    paragraph_repeat_flags = detect_paragraph_repeats(takes)
+    for pf in paragraph_repeat_flags:
+        combined = pf["first_span_take_ids"] + pf["repeat_span_take_ids"]
+        if not any(set(combined).issubset(set(c["take_ids"])) for c in clusters):
+            clusters.append(
+                {
+                    "cluster_id": f"R_{len(clusters) + 1:04d}",
+                    "take_ids": combined,
+                    "reason_hint": "multi_take_paragraph_repeat",
+                    "sample_phrase": pf["sample_phrase"],
+                }
+            )
     order_anomalies = validate_monotonic_source_order(takes)
 
     candidates = {
@@ -414,6 +528,7 @@ def propose_takes(
         "sidecar_cross_diff": sidecar_cross_diff,
         "hallucination_flags": hallucination_flags,
         "tail_overlap_flags": tail_overlap_flags,
+        "paragraph_repeat_flags": paragraph_repeat_flags,
         "order_anomalies": order_anomalies,
         "script_alignment": script_alignment,
     }
@@ -443,6 +558,7 @@ def apply_decisions(
     reject_ids: set[str] = set()
     reasons: dict[str, str] = {}
     annotations = {}
+    trims: dict[str, dict[str, Any]] = {}
     pending = []
 
     if decisions_path and Path(decisions_path).exists():
@@ -457,8 +573,17 @@ def apply_decisions(
             for tid in item.get("reject_take_ids", []):
                 reject_ids.add(tid)
                 reasons[tid] = r
+            if item.get("trim_take_id"):
+                ttid = item["trim_take_id"]
+                trims[ttid] = {
+                    "after": item.get("trim_after_word_id"),
+                    "before": item.get("trim_before_word_id"),
+                    "reason": r,
+                    "kind": item.get("kind"),
+                    "review_evidence": item.get("review_evidence"),
+                }
 
-    unknown = (keep_ids | reject_ids) - {t["take_id"] for t in takes}
+    unknown = (keep_ids | reject_ids | set(trims.keys())) - {t["take_id"] for t in takes}
     if unknown:
         raise ValueError(f"Unknown take IDs: {sorted(unknown)}")
     events_raw: list[dict[str, Any]] = []
@@ -530,14 +655,50 @@ def apply_decisions(
             )
 
         ev_words = [words_by_id[wid] for wid in tk["word_ids"] if wid in words_by_id]
+        ev_src_in = int(tk["src_in_frame"])
+        ev_src_out = int(tk["src_out_frame"])
+        ev_text = tk["text"]
+        ev_word_ids = list(tk["word_ids"])
+        if tid in trims and ev_words:
+            tr_info = trims[tid]
+            kept_words = list(ev_words)
+            dropped_words: list[dict[str, Any]] = []
+            if tr_info.get("before"):
+                b_idx = next((i for i, w in enumerate(kept_words) if w["word_id"] == tr_info["before"]), None)
+                if b_idx is not None:
+                    dropped_words.extend(kept_words[:b_idx])
+                    kept_words = kept_words[b_idx:]
+            if tr_info.get("after"):
+                a_idx = next((i for i, w in enumerate(kept_words) if w["word_id"] == tr_info["after"]), None)
+                if a_idx is not None:
+                    dropped_words.extend(kept_words[a_idx + 1 :])
+                    kept_words = kept_words[: a_idx + 1]
+            if dropped_words and kept_words:
+                rejected_events.append(
+                    {
+                        "take_id": f"{tid}_TRIM",
+                        "source_id": tk["source_id"],
+                        "src_in": int(dropped_words[0]["src_in_frame"]),
+                        "src_out": int(dropped_words[-1]["src_out_frame"]),
+                        "text": " ".join(w["raw_text"] for w in dropped_words),
+                        "kind": tr_info.get("kind"),
+                        "review_evidence": tr_info.get("review_evidence"),
+                        "reason": tr_info.get("reason", "partial_take_trim"),
+                    }
+                )
+                ev_words = kept_words
+                ev_word_ids = [w["word_id"] for w in kept_words]
+                ev_src_in = int(kept_words[0]["src_in_frame"])
+                ev_src_out = int(kept_words[-1]["src_out_frame"])
+                ev_text = " ".join(w["raw_text"] for w in kept_words)
         events_raw.append(
             {
                 "event_id": f"EV_{len(events_raw) + 1:04d}",
                 "take_id": tid,
                 "source_id": tk["source_id"],
                 "source_path": src.get("path"),
-                "src_in": int(tk["src_in_frame"]),
-                "src_out": int(tk["src_out_frame"]),
+                "src_in": ev_src_in,
+                "src_out": ev_src_out,
                 "total_src_frames": v_info.get("total_src_frames"),
                 "src_rate": src_rate,
                 "playback_speed": "1",
@@ -545,8 +706,8 @@ def apply_decisions(
                 "a5_channel": rec_audio.get("channel_in_stream", 0),
                 "a5_embedded_channel": rec_audio.get("embedded_resolve_channel", 1),
                 "a6_channel": None,
-                "text": tk["text"],
-                "word_ids": tk["word_ids"],
+                "text": ev_text,
+                "word_ids": ev_word_ids,
                 "words": ev_words,
                 **annotation,
                 "reason": "retained pending review" if tid not in keep_ids else reasons.get(tid, "kept"),
@@ -599,3 +760,31 @@ def apply_decisions(
             },
         )
     return cutlist
+
+
+def scan_repeated_ngrams(
+    words: list[dict[str, Any]],
+    *,
+    n: int = 3,
+    max_word_dist: int = 20,
+    record_fps: float = 60.0,
+) -> list[dict[str, Any]]:
+    """Detect nearby repeated n-grams in edited_words to catch mixed-take tails and stumbles."""
+    toks = [normalize_token(w.get("raw_text", w.get("word", ""))) for w in words]
+    hits: list[dict[str, Any]] = []
+    for i in range(len(toks) - n + 1):
+        gram = tuple(toks[i : i + n])
+        if "" in gram:
+            continue
+        for j in range(i + 1, min(len(toks) - n + 1, i + max_word_dist)):
+            if tuple(toks[j : j + n]) == gram:
+                hits.append(
+                    {
+                        "ngram": " ".join(gram),
+                        "start_sec": round(float(words[i]["rec_in"]) / float(record_fps), 2),
+                        "repeat_sec": round(float(words[j]["rec_in"]) / float(record_fps), 2),
+                        "span": " ".join(w.get("raw_text", w.get("word", "")) for w in words[i : j + n + 1]),
+                    }
+                )
+                break
+    return hits

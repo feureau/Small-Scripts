@@ -32,6 +32,7 @@ Accept any user input pointing to a project root, a render/output folder (`06_Re
    - Detect any *existing* mirrored output folders in the project (e.g., `output/`, `o/`, `v/`) so deliverables are mirrored cleanly at the end—**never create new unused sibling folders** (especially never invent an `o/` folder if none exists).
 2. **Transcripts & Ground-Truth Reference Inputs (`<proj_dir>` / `01_Docs/` / `03_Transcripts/` / `04_Timelines/Markers/`):**
    - Resolve `<json_dir>`: use `03_Transcripts/` if that directory exists (keeping `<out_dir>` clean for subtitles and uploader/SEO files), otherwise use `<out_dir>`.
+   - **Staleness Check (First Step):** Run `python "F:\GitHub\Small-Scripts\Programming\seo_tools.py" stale "<video_path>"` to compare the current render's fingerprint (size, mtime, duration) against existing `_words.json`, `.srt`, and `07_SEO/` deliverables and skip only what is verified current.
    - Check whether verified `<json_dir>/<base>_words.json` (`aligned_with_whisperx: true`) and `<out_dir>/<base>.srt` already exist.
    - Locate any spoken monologue/script (`*monologue*.txt`, `*.md`, or `*essay*.txt` at project root or `01_Docs/`).
    - Locate any timeline chapter marker file (`*chapter_markers*.edl`) as candidate `MM:SS` chapter beats. Strip any `01:00:00:00` DaVinci Resolve timeline offset, cross-check every marker against `<json_dir>/<base>_words.json`, and drop or adjust any marker falling at or past the final rendered video's actual duration.
@@ -100,7 +101,7 @@ Run the translations requested for this release. For an unspecified multilingual
 
 Using `<base>-en.srt` as the Primary Source—supplemented by the reference monologue spelling, offset-normalized `*chapter_markers*.edl` beats cross-checked against `<json_dir>/<base>_words.json` and trimmed to the actual render duration—load and execute each prompt in `f:\GitHub\Small-Scripts\GPT Prompts\SEO\` and save outputs inside `<seo_dir>` (`07_SEO/` in numbered projects, otherwise the resolved destination):
 
-For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use the exact target render and its corrected transcript. Keep approved title choices and optional title-thumbnail handoffs synchronized through `<seo_dir>/<base>-youtube-packaging.md`. Research and QA notes stay outside uploader JSON. This metadata phase does not implicitly authorize thumbnail generation.
+For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use the exact target render and its corrected transcript. Run `python "F:\GitHub\Small-Scripts\Programming\seo_tools.py" chapters "<video_path>" --min-gap 25` to generate aligned `MM:SS` chapter candidates from script paragraphs, and run `seo_tools.py stamp "<video_path>"` after writing `<seo_dir>/<base>-youtube-packaging.md` so the render fingerprint stays synchronized. Keep approved title choices and optional title-thumbnail handoffs synchronized through `<seo_dir>/<base>-youtube-packaging.md`. Research and QA notes stay outside uploader JSON. This metadata phase does not implicitly authorize thumbnail generation.
 
 1. **YouTube Long-Form Text:**
    - Call `./SEO_yt_Long.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_yt_Long.md`)
@@ -157,21 +158,21 @@ Do not generate a video quiz merely because the SEO pipeline is running. When th
 
 ## PHASE 4: AUTOMATED VALIDATION & DELIVERY
 
-Before reporting completion, run a single script-based verification pass checking every generated file:
+Before reporting completion, run the deterministic validation pass via [seo_tools.py](file:///F:/GitHub/Small-Scripts/Programming/seo_tools.py):
 
-1. **Word-Level JSON Integrity (When Transcribed / Present):**
-   - Parse `<json_dir>/<base>_words.json` via `json.loads()`.
-   - Verify `aligned_with_whisperx == True`, `word_count == len(words)`, zero inverted timestamps (`end < start`), and zero non-monotonic word timestamps (`words[i].start >= words[i-1].start`).
-2. **Subtitle Structural Integrity:**
-   - Assert exact `1..N` block count, sequential numbering, and identical millisecond timestamps across the canonical English SRT, its byte-identical `-en.srt` sidecar, and each requested translation.
-   - Assert Chinese subtitle filename uses `-zh.srt` (zero `-cn.srt` files created).
-3. **YouTube JSON & `yt.py` Pipeline Check:**
-   - Parse `<base>-youtube.json` cleanly via `json.loads()`.
-   - When `<base>-shorts.json` (or `main.json`) is generated, also parse it as a JSON array, verify unique non-empty `"filename"` values on every entry, and validate every element against `./SEO_yt_JSON.md` (`mode=short` batch) and `./YouTube_Packaging_Common.md`.
-   - Execute the validation contract in ./SEO_yt_JSON.md and ./YouTube_Packaging_Common.md: exact schema/types, selected-title equality, reconstructed-description equality, assembled-description encoding budget, no duplicate terminal hashtags, and sanitizer-compatible tags with correct effective platform length. Use the appropriate long/short source prompt; do not duplicate old tag quotas or description targets here.
-   - Compare the set of eligible render stems with the actual requested outputs on disk. Parse each Short’s own uploader object. Open each requested JPG, check dimensions and visible headline, and verify separate TikTok and Instagram captions for each requested SDR clip. Report missing or mismatched paths individually.
+```powershell
+python "F:\GitHub\Small-Scripts\Programming\seo_tools.py" validate "<video_path>"
+```
+
+*(Pass `--shorts-json "<path>"` when a batch `<base>-shorts.json` or `main.json` was generated.)*
+
+It verifies:
+1. **Word-Level JSON Integrity:** `aligned_with_whisperx == True`, `word_count == len(words)`, zero inverted/non-monotonic timestamps, and matching `source_fingerprint`.
+2. **Subtitle Structural Integrity:** `1..N` sequential cues, byte-identical `<base>.srt` and `<base>-en.srt`, locked timecodes across `-zh.srt` / `-id.srt`, and zero `-cn.srt` files.
+3. **YouTube JSON & `yt.py` Pipeline Check:** 5-block TXT ↔ JSON round-trip, exact schema/types, selected-title equality, `<= 5,000` UTF-8 bytes, no duplicate terminal hashtags, `yt.py`-compatible tags (`<= 15` unique ASCII, `<= 30` chars, `<= 500` effective length), valid ascending chapters (`>= 10s` each), and numeric claim cross-check against the transcript/sources.
 4. **Per-Platform Constraint Check:**
    - Verify hard limits and output layouts owned by each called prompt, and review faithful thesis polarity and repetitive phrasing. For YouTube, distinguish platform/uploader failures from soft editorial preferences; a character-count script does not establish hook quality, visual accuracy, or audience response.
+   - For Shorts folders, open each requested JPG, check dimensions and visible headline, and verify separate TikTok and Instagram captions for each requested SDR clip.
 5. **Existing-Folder Mirroring:**
    - If the project already has mirrored output folders (e.g., both `output/` and `o/` or `v/`), sync main-video subtitle and SEO files cleanly to those existing sibling folders without creating new directories.
 6. **Final Report:**
