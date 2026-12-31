@@ -1,0 +1,4 @@
+interface:
+  display_name: "Thumbnail Pipeline"
+  short_description: "Create YouTube thumbnails, title tests and Shorts covers"
+  default_prompt: "Use $thumbnail-pipeline to develop the requested YouTube titles, thumbnails or Shorts covers from my source material."

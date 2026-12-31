@@ -1,6 +1,6 @@
 # Frame-based YouTube thumbnail pipeline
 
-Version 0.4 · Long-form videos · Local production guide and command-line tools
+Version 0.5 · Long-form videos · Local production guide and command-line tools
 
 Start here for a new video. The operator reads the essay, chooses angles, designs the image and judges the result. The runner prepares assets, renders and records the approved pairs locally. No upload, YouTube experiment or image generation occurs.
 

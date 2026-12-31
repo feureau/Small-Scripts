@@ -1,6 +1,6 @@
 # Shared YouTube Packaging Rules
 
-> **Governing Skills:** [video-seo-packaging](../skills/SEO/video-seo-packaging/SKILL.md) (for metadata & `yt.py` JSON) and [youtube-thumbnail-director](../skills/Thumbnail/youtube-thumbnail-director/SKILL.md) (for thumbnails & covers).
+> **Governing Skills:** [video-seo-packaging](../skills/SEO/video-seo-packaging/SKILL.md) (for metadata & `yt.py` JSON) and [thumbnail-pipeline](../skills/Thumbnail/thumbnail-pipeline/SKILL.md) (for thumbnails & covers).
 
 Read this file from disk before using any YouTube metadata or thumbnail prompt in this set. This file owns shared behavior, source fidelity, the packaging handoff, platform limits, upload compatibility, visual defaults, and research provenance. Child prompts own their particular deliverables and output layouts. Do not copy shared rules into child prompts.
 

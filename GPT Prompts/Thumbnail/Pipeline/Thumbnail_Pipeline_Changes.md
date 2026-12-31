@@ -1,5 +1,9 @@
 # Thumbnail pipeline history
 
+## 0.5 — Unified skill installation
+
+One skill routes reviews, titles, revisions, Shorts, creative and frame-based work. Only frame-based work uses the local frame runner and red border by default.
+
 ## 0.4 — Title development, channel memory and restartable scouting
 
 - Standard batches use three distinct packages. Explicit exploration retains six.

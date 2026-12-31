@@ -1,5 +1,7 @@
 # Studio Feureau thumbnails
 
+Use [thumbnail-pipeline v0.5](../skills/Thumbnail/thumbnail-pipeline/SKILL.md) for all six modes. The installed directory links directly to that repository folder. The Python runner handles frame-based work only.
+
 | Task | Start here |
 |---|---|
 | Produce or retest frame-based long-form packages | [Pipeline checklist](Pipeline/Thumbnail_Guided_Run.md) and [production guide](Pipeline/Thumbnail_Pipeline.md) |

@@ -8,7 +8,7 @@ Activate (or `read_file` from disk) the governing skill for each phase alongside
 
 - **Subtitles & Shorts Marker EDLs:** [video-subtitles-and-shorts-edl](../skills/SEO/video-subtitles-and-shorts-edl/SKILL.md)
 - **YouTube + Social SEO Packaging:** [video-seo-packaging](../skills/SEO/video-seo-packaging/SKILL.md)
-- **Thumbnails:** [youtube-thumbnail-director](../skills/Thumbnail/youtube-thumbnail-director/SKILL.md)
+- **Thumbnails:** [thumbnail-pipeline](../skills/Thumbnail/thumbnail-pipeline/SKILL.md)
 
 ## REQUEST MODE
 
@@ -174,7 +174,7 @@ For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use t
 
 ### OPTIONAL PHASE 3C: YOUTUBE THUMBNAILS (ONLY WHEN REQUESTED)
 
-> **Governing Skill:** [youtube-thumbnail-director](../skills/Thumbnail/youtube-thumbnail-director/SKILL.md)
+> **Governing Skill:** [thumbnail-pipeline](../skills/Thumbnail/thumbnail-pipeline/SKILL.md)
 
 Do not generate thumbnails merely because this metadata pipeline is running. When the user includes thumbnail generation in the task, read and follow the matching Long videos or Shorts section of [Thumbnail Director](../Thumbnail/Pipeline/Thumbnail_Director.md), or the [frame pipeline](../Thumbnail/Pipeline/Thumbnail_Pipeline.md) for a frame-based request, together with ./YouTube_Packaging_Common.md. Pass the approved or provisional title concepts through the shared packaging brief. Keep the selected/default title synchronized with the text and JSON sidecars. Follow the child's current export profile, testing mode, and revision budget; do not insert a cover frame or edit a video from a thumbnail task.
 

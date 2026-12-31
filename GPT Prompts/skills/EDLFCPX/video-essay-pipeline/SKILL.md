@@ -33,6 +33,6 @@ Organize flat project roots into:
 4. **Stage 4 (Resolve DRT Assembly):** Load [davinci-resolve-assembly](../davinci-resolve-assembly/SKILL.md).
 5. **Stage 5A (Subtitles & Shorts EDL):** Load [video-subtitles-and-shorts-edl](../../SEO/video-subtitles-and-shorts-edl/SKILL.md).
 6. **Stage 5B (SEO Packaging):** Load [video-seo-packaging](../../SEO/video-seo-packaging/SKILL.md).
-7. **Optional Thumbnails:** Load [youtube-thumbnail-director](../../Thumbnail/youtube-thumbnail-director/SKILL.md).
+7. **Optional Thumbnails:** Load [thumbnail-pipeline](../../Thumbnail/thumbnail-pipeline/SKILL.md).
 
 Reference: [PIPELINE.md](../../../EDLFCPX/PIPELINE.md)

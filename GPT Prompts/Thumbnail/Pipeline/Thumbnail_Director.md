@@ -1,6 +1,6 @@
 # Thumbnail director
 
-Read [shared packaging](../../SEO/YouTube_Packaging_Common.md) first. This is the general artwork and cover workflow for [youtube-thumbnail-director](../../skills/Thumbnail/youtube-thumbnail-director/SKILL.md). For Studio Feureau frame-based long-form work use the [frame pipeline](Thumbnail_Pipeline.md) instead. Its genuine-frame restriction, project paths, three-package default and bordered exports stay in force.
+Read [shared packaging](../../SEO/YouTube_Packaging_Common.md) first. This is the general artwork and cover workflow for [thumbnail-pipeline](../../skills/Thumbnail/thumbnail-pipeline/SKILL.md). For Studio Feureau frame-based long-form work use the [frame pipeline](Thumbnail_Pipeline.md) instead. Its genuine-frame restriction, project paths, three-package default and bordered exports stay in force.
 
 Choose only the section matching the intended upload and actual source. Confirm displayed dimensions, rotation and duration before choosing the output shape. Preserve approved IDs, references, titles, exact wording and counts. Apply the common video essay exceptions before uploader defaults. Use [visual direction](Thumbnail_Visual_Direction.md) for story, lettering, reference assignments and acceptance checks. For each requested image isolate that concept's references and instructions. Follow shared rights, production method, revision budget and QA rules. Review stops at findings and planning stops at concepts. No automatic image generation, publishing or video editing.
 

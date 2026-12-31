@@ -12,7 +12,7 @@ Activate or `read_file` the governing `SKILL.md` under `../skills/` for each sta
 - **Stage 4 (Resolve DRT Assembly & Audit):** [davinci-resolve-assembly](../skills/EDLFCPX/davinci-resolve-assembly/SKILL.md)
 - **Stage 5A (Subtitles & Shorts EDL):** [video-subtitles-and-shorts-edl](../skills/SEO/video-subtitles-and-shorts-edl/SKILL.md)
 - **Stage 5B (Multi-Platform SEO):** [video-seo-packaging](../skills/SEO/video-seo-packaging/SKILL.md)
-- **Thumbnails:** [youtube-thumbnail-director](../skills/Thumbnail/youtube-thumbnail-director/SKILL.md)
+- **Thumbnails:** [thumbnail-pipeline](../skills/Thumbnail/thumbnail-pipeline/SKILL.md)
 - **Script & Cue List:** [commentary-monologue-developer](../skills/Monologue/commentary-monologue-developer/SKILL.md)
 
 ## Domain Contracts Index
@@ -67,4 +67,4 @@ Activate or `read_file` the governing `SKILL.md` under `../skills/` for each sta
 
 ### Optional Pre-Production & Thumbnails
 - **Script Drafting, Teleprompter Formatting & Cue List:** [commentary-monologue-developer](../skills/Monologue/commentary-monologue-developer/SKILL.md)
-- **Thumbnails & Clean Portrait Cutouts (`07_SEO/Thumbnails/`):** [youtube-thumbnail-director](../skills/Thumbnail/youtube-thumbnail-director/SKILL.md)
+- **Thumbnails & Clean Portrait Cutouts (`07_SEO/Thumbnails/`):** [thumbnail-pipeline](../skills/Thumbnail/thumbnail-pipeline/SKILL.md)

@@ -1,4 +1,4 @@
-# Guided thumbnail production · 0.4
+# Guided thumbnail production · 0.5
 
 Use this as the operator checklist for [the pipeline](Thumbnail_Pipeline.md). Work one stage at a time. Keep evidence and decisions in the project so a different model can resume. Use the current project’s actual files and episode timestamps. The example is a pattern, never a source of facts about another video.
 

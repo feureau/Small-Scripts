@@ -13,7 +13,7 @@ These 9 skills live under `F:\GitHub\Small-Scripts\GPT Prompts\skills\` (grouped
 | `davinci-resolve-assembly` | `EDLFCPX/davinci-resolve-assembly/SKILL.md` | Stage 4 (DRT template, `A5` ch 11, linked audio, `audit-resolve`) |
 | `video-subtitles-and-shorts-edl` | `SEO/video-subtitles-and-shorts-edl/SKILL.md` | Stage 5A (`-top-en`, `-top-zh`, `markerinjector` 3-min Shorts EDL) |
 | `video-seo-packaging` | `SEO/video-seo-packaging/SKILL.md` | Stage 5B (YouTube + Shorts `yt.py` JSON & 6 non-YT platforms) |
-| `youtube-thumbnail-director` | `Thumbnail/youtube-thumbnail-director/SKILL.md` | Thumbnails & clean portrait alpha cutouts |
+| `thumbnail-pipeline` | `Thumbnail/thumbnail-pipeline/SKILL.md` | Frame packages, artwork, title tests, cutouts and Shorts covers |
 | `commentary-monologue-developer` | `Monologue/commentary-monologue-developer/SKILL.md` | Script drafting, teleprompter formatting, provisional cue lists |
 
 ## Discovery & Installation
