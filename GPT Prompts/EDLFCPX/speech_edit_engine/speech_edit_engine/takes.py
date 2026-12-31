@@ -473,11 +473,13 @@ def propose_takes(
                 win_start += 15.0
 
     script_alignment = None
+    script_diff_flags = None
     script_text_norm: str | None = None
     script_4grams: set[tuple[str, ...]] = set()
     if script_path and Path(script_path).exists():
         script_lines = parse_script_lines(script_path)
         script_alignment = align_words_to_script(words, script_lines)
+        script_diff_flags = diff_words_against_script(words, script_path)
         stoks = [t for ln in script_lines for t in ln.get("tokens", [])]
         script_text_norm = " ".join(stoks)
         script_4grams = {tuple(stoks[i : i + 4]) for i in range(max(0, len(stoks) - 3))}
@@ -531,6 +533,7 @@ def propose_takes(
         "paragraph_repeat_flags": paragraph_repeat_flags,
         "order_anomalies": order_anomalies,
         "script_alignment": script_alignment,
+        "script_diff_flags": script_diff_flags,
     }
     if out_path is not None:
         write_json(out_path, candidates)
@@ -559,6 +562,8 @@ def apply_decisions(
     reasons: dict[str, str] = {}
     annotations = {}
     trims: dict[str, dict[str, Any]] = {}
+    exclude_words_by_take: dict[str, set[str]] = {}
+    caption_drop_by_take: dict[str, set[str]] = {}
     pending = []
 
     if decisions_path and Path(decisions_path).exists():
@@ -582,8 +587,22 @@ def apply_decisions(
                     "kind": item.get("kind"),
                     "review_evidence": item.get("review_evidence"),
                 }
+            target_tids = (
+                ([item["take_id"]] if item.get("take_id") else [])
+                + ([item["trim_take_id"]] if item.get("trim_take_id") else [])
+                + list(item.get("keep_take_ids", []))
+            )
+            if item.get("exclude_word_ids"):
+                for ttid in target_tids:
+                    exclude_words_by_take.setdefault(ttid, set()).update(item["exclude_word_ids"])
+                    reasons.setdefault(ttid, r)
+            if item.get("caption_drop_word_ids"):
+                for ttid in target_tids:
+                    caption_drop_by_take.setdefault(ttid, set()).update(item["caption_drop_word_ids"])
 
-    unknown = (keep_ids | reject_ids | set(trims.keys())) - {t["take_id"] for t in takes}
+    unknown = (
+        keep_ids | reject_ids | set(trims.keys()) | set(exclude_words_by_take.keys()) | set(caption_drop_by_take.keys())
+    ) - {t["take_id"] for t in takes}
     if unknown:
         raise ValueError(f"Unknown take IDs: {sorted(unknown)}")
     events_raw: list[dict[str, Any]] = []
@@ -691,28 +710,74 @@ def apply_decisions(
                 ev_src_in = int(kept_words[0]["src_in_frame"])
                 ev_src_out = int(kept_words[-1]["src_out_frame"])
                 ev_text = " ".join(w["raw_text"] for w in kept_words)
-        events_raw.append(
-            {
-                "event_id": f"EV_{len(events_raw) + 1:04d}",
-                "take_id": tid,
-                "source_id": tk["source_id"],
-                "source_path": src.get("path"),
-                "src_in": ev_src_in,
-                "src_out": ev_src_out,
-                "total_src_frames": v_info.get("total_src_frames"),
-                "src_rate": src_rate,
-                "playback_speed": "1",
-                "a5_stream_ordinal": rec_audio.get("stream_ordinal", 0),
-                "a5_channel": rec_audio.get("channel_in_stream", 0),
-                "a5_embedded_channel": rec_audio.get("embedded_resolve_channel", 1),
-                "a6_channel": None,
-                "text": ev_text,
-                "word_ids": ev_word_ids,
-                "words": ev_words,
-                **annotation,
-                "reason": "retained pending review" if tid not in keep_ids else reasons.get(tid, "kept"),
-            }
-        )
+        if tid in caption_drop_by_take and ev_words:
+            drop_set = caption_drop_by_take[tid]
+            ev_words = [w for w in ev_words if w["word_id"] not in drop_set]
+            ev_word_ids = [w["word_id"] for w in ev_words]
+            ev_text = " ".join(w["raw_text"] for w in ev_words)
+
+        sub_spans: list[tuple[list[dict[str, Any]], int, int, str, list[str]]] = []
+        if tid in exclude_words_by_take and ev_words:
+            ex_set = exclude_words_by_take[tid]
+            cur_seg: list[dict[str, Any]] = []
+            for w in ev_words:
+                if w["word_id"] in ex_set:
+                    if cur_seg:
+                        sub_spans.append((
+                            cur_seg,
+                            int(cur_seg[0]["src_in_frame"]),
+                            int(cur_seg[-1]["src_out_frame"]),
+                            " ".join(x["raw_text"] for x in cur_seg),
+                            [x["word_id"] for x in cur_seg],
+                        ))
+                        cur_seg = []
+                    rejected_events.append(
+                        {
+                            "take_id": f"{tid}_EX_{w['word_id']}",
+                            "source_id": tk["source_id"],
+                            "src_in": int(w["src_in_frame"]),
+                            "src_out": int(w["src_out_frame"]),
+                            "text": w["raw_text"],
+                            **annotation,
+                            "reason": reasons.get(tid, "excluded_stumble_word"),
+                        }
+                    )
+                else:
+                    cur_seg.append(w)
+            if cur_seg:
+                sub_spans.append((
+                    cur_seg,
+                    int(cur_seg[0]["src_in_frame"]),
+                    int(cur_seg[-1]["src_out_frame"]),
+                    " ".join(x["raw_text"] for x in cur_seg),
+                    [x["word_id"] for x in cur_seg],
+                ))
+        else:
+            sub_spans.append((ev_words, ev_src_in, ev_src_out, ev_text, ev_word_ids))
+
+        for seg_words, seg_in, seg_out, seg_text, seg_wids in sub_spans:
+            events_raw.append(
+                {
+                    "event_id": f"EV_{len(events_raw) + 1:04d}",
+                    "take_id": tid,
+                    "source_id": tk["source_id"],
+                    "source_path": src.get("path"),
+                    "src_in": seg_in,
+                    "src_out": seg_out,
+                    "total_src_frames": v_info.get("total_src_frames"),
+                    "src_rate": src_rate,
+                    "playback_speed": "1",
+                    "a5_stream_ordinal": rec_audio.get("stream_ordinal", 0),
+                    "a5_channel": rec_audio.get("channel_in_stream", 0),
+                    "a5_embedded_channel": rec_audio.get("embedded_resolve_channel", 1),
+                    "a6_channel": None,
+                    "text": seg_text,
+                    "word_ids": seg_wids,
+                    "words": seg_words,
+                    **annotation,
+                    "reason": "retained pending review" if tid not in keep_ids else reasons.get(tid, "kept"),
+                }
+            )
 
     # Only retained presenter events participate. Dict order breaks ties by first appearance.
     seconds = {}
@@ -788,3 +853,231 @@ def scan_repeated_ngrams(
                 )
                 break
     return hits
+
+
+def scan_wide_repeated_ngrams(
+    words: list[dict[str, Any]],
+    *,
+    n: int = 6,
+    min_sep_sec: float = 2.0,
+    record_fps: float = 60.0,
+) -> list[dict[str, Any]]:
+    """Detect repeated n-grams separated by arbitrary distance across the entire edited timeline."""
+    from collections import defaultdict
+
+    toks: list[tuple[str, float]] = []
+    for w in words:
+        tok = normalize_token(str(w.get("raw_text", w.get("word", ""))))
+        if not tok:
+            continue
+        if "rec_start_sec" in w:
+            t_sec = float(w["rec_start_sec"])
+        elif "rec_in" in w:
+            t_sec = float(w["rec_in"]) / float(record_fps)
+        else:
+            t_sec = float(w.get("start_sec", 0.0))
+        toks.append((tok, t_sec))
+
+    if len(toks) < n:
+        return []
+
+    seen: dict[tuple[str, ...], list[float]] = defaultdict(list)
+    for i in range(len(toks) - n + 1):
+        gram = tuple(toks[j][0] for j in range(i, i + n))
+        seen[gram].append(toks[i][1])
+
+    raw_hits: list[tuple[float, float, str]] = []
+    for gram, times in seen.items():
+        if len(times) < 2:
+            continue
+        phrase = " ".join(gram)
+        for a in range(len(times)):
+            for b in range(a + 1, len(times)):
+                if times[b] - times[a] >= min_sep_sec:
+                    raw_hits.append((times[a], times[b], phrase))
+
+    raw_hits.sort()
+    merged: list[dict[str, Any]] = []
+    for t1, t2, phrase in raw_hits:
+        if merged and abs(t1 - merged[-1]["first_sec"]) < 8.0 and abs(t2 - merged[-1]["repeat_sec"]) < 8.0:
+            merged[-1]["matching_ngrams"] += 1
+        else:
+            merged.append(
+                {
+                    "phrase": phrase,
+                    "first_sec": round(t1, 2),
+                    "repeat_sec": round(t2, 2),
+                    "matching_ngrams": 1,
+                }
+            )
+    return merged
+
+
+def diff_words_against_script(
+    words: list[dict[str, Any]],
+    script_path: str | Path,
+    *,
+    record_fps: float = 60.0,
+) -> dict[str, Any]:
+    """Compare monotonic spoken/edited words against a script via SequenceMatcher to flag insertions and drops."""
+    import difflib
+    from speech_edit_engine.speech_review import CTA
+
+    p = Path(script_path)
+    if not p.exists():
+        return {"unscripted_insertions": [], "dropped_script_spans": []}
+
+    script_lines = parse_script_lines(p)
+    script_raw: list[str] = []
+    script_norm: list[str] = []
+    for ln in script_lines:
+        for tok in ln.get("text", "").split():
+            nt = normalize_token(tok)
+            if nt:
+                script_raw.append(tok)
+                script_norm.append(nt)
+
+    spoken_items: list[tuple[str, str, dict[str, Any]]] = []
+    for w in words:
+        raw = str(w.get("raw_text", w.get("word", "")))
+        for tok in raw.split():
+            nt = normalize_token(tok)
+            if nt:
+                spoken_items.append((tok, nt, w))
+    spoken_norm = [x[1] for x in spoken_items]
+
+    sm = difflib.SequenceMatcher(None, script_norm, spoken_norm, autojunk=False)
+    unscripted_insertions: list[dict[str, Any]] = []
+    dropped_script_spans: list[dict[str, Any]] = []
+
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            continue
+        s_len = i2 - i1
+        e_len = j2 - j1
+        s_text = " ".join(script_raw[i1:i2])
+        e_text = " ".join(spoken_items[k][0] for k in range(j1, j2))
+        w_ref = spoken_items[min(j1, len(spoken_items) - 1)][2] if spoken_items else {}
+        t_sec = (
+            float(w_ref["rec_start_sec"])
+            if "rec_start_sec" in w_ref
+            else (
+                float(w_ref["rec_in"]) / float(record_fps)
+                if "rec_in" in w_ref
+                else float(w_ref.get("start_sec", 0.0))
+            )
+        )
+
+        if tag in ("insert", "replace") and e_len > 0:
+            if CTA.search(e_text):
+                continue
+            sim = difflib.SequenceMatcher(
+                None, " ".join(script_norm[i1:i2]), " ".join(spoken_norm[j1:j2])
+            ).ratio() if s_len > 0 else 0.0
+            is_adj_dup = False
+            if e_len == 1 and j1 > 0 and spoken_norm[j1] == spoken_norm[j1 - 1]:
+                is_adj_dup = True
+            if e_len == 1 and j2 < len(spoken_norm) and spoken_norm[j1] == spoken_norm[j2]:
+                is_adj_dup = True
+
+            is_insert_flag = (
+                (tag == "insert" and (e_len >= 2 or is_adj_dup))
+                or (tag == "replace" and (e_len - s_len >= 2 or (sim < 0.45 and e_len >= 2)))
+            )
+            if is_insert_flag:
+                unscripted_insertions.append(
+                    {
+                        "kind": tag,
+                        "start_sec": round(t_sec, 2),
+                        "spoken_word_count": e_len,
+                        "script_word_count": s_len,
+                        "spoken_text": e_text,
+                        "script_text": s_text,
+                        "word_ids": [spoken_items[k][2].get("word_id") for k in range(j1, j2)],
+                    }
+                )
+
+        sim_drop = (
+            difflib.SequenceMatcher(None, " ".join(script_norm[i1:i2]), " ".join(spoken_norm[j1:j2])).ratio()
+            if tag == "replace" and s_len > 0 and e_len > 0
+            else 0.0
+        )
+        if (tag == "delete" and s_len >= 4) or (
+            tag == "replace" and s_len >= 5 and (e_len <= 1 or (s_len - e_len >= 5 and sim_drop < 0.25))
+        ):
+            dropped_script_spans.append(
+                {
+                    "kind": tag,
+                    "around_sec": round(t_sec, 2),
+                    "script_word_count": s_len,
+                    "spoken_word_count": e_len,
+                    "script_text": s_text,
+                    "spoken_text": e_text,
+                }
+            )
+
+    return {
+        "unscripted_insertions": unscripted_insertions,
+        "dropped_script_spans": dropped_script_spans,
+    }
+
+
+def check_rejected_word_bleed(cutlist: dict[str, Any]) -> dict[str, Any]:
+    """Detect any non-kept word from speech_inventory overlapping retained [src_in, src_out) event handles."""
+    events = cutlist.get("events", [])
+    inventory = cutlist.get("speech_inventory", [])
+    if not events or not inventory:
+        return {"bleed_overlaps": [], "tight_margins": []}
+
+    kept_wids: set[str] = set()
+    for ev in events:
+        for wid in ev.get("word_ids", []):
+            kept_wids.add(wid)
+
+    inv_by_src: dict[str, list[dict[str, Any]]] = {}
+    for w in inventory:
+        inv_by_src.setdefault(w["source_id"], []).append(w)
+
+    bleed_overlaps: list[dict[str, Any]] = []
+    tight_margins: list[dict[str, Any]] = []
+
+    for ev in events:
+        sid = ev["source_id"]
+        si = int(ev["src_in"])
+        so = int(ev["src_out"])
+        fps = float(parse_rate(ev.get("src_rate", "24000/1001")))
+        guard = max(2, int(2 * fps / 24 + 0.5))
+        for w in inv_by_src.get(sid, []):
+            wid = w["word_id"]
+            if wid in kept_wids:
+                continue
+            wsi = int(w["src_in_frame"])
+            wso = int(w["src_out_frame"])
+            if wso - wsi <= 1:
+                continue
+            ov = min(so, wso) - max(si, wsi)
+            if ov > 0:
+                bleed_overlaps.append(
+                    {
+                        "event_id": ev["event_id"],
+                        "source_id": sid,
+                        "word_id": wid,
+                        "raw_text": w.get("raw_text", ""),
+                        "overlap_frames": ov,
+                    }
+                )
+            elif 0 <= (wsi - so) < guard or 0 <= (si - wso) < guard:
+                tight_margins.append(
+                    {
+                        "event_id": ev["event_id"],
+                        "source_id": sid,
+                        "word_id": wid,
+                        "raw_text": w.get("raw_text", ""),
+                        "margin_frames": min(abs(wsi - so), abs(si - wso)),
+                    }
+                )
+
+    return {
+        "bleed_overlaps": bleed_overlaps,
+        "tight_margins": tight_margins,
+    }

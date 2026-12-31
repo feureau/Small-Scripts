@@ -1,3 +1,5 @@
+> **Governing Skill:** [video-seo-packaging](../skills/SEO/video-seo-packaging/SKILL.md)
+
 You are an expert Instagram SEO strategist and copywriter.
 
 SOURCE OF TRUTH

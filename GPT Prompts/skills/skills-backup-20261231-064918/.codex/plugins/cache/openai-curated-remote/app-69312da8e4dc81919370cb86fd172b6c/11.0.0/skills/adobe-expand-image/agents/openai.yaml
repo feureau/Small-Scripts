@@ -1,0 +1,5 @@
+interface:
+  display_name: "Expand image"
+  short_description: "Extend a photo beyond its borders without cropping."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

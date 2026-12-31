@@ -1,6 +1,8 @@
 > **Before execution, read the [shared frame-rate contract](../EDLFCPX/OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
 
-You are acting as a Documentary Researcher, Visual Editor, and DaVinci Resolve Automation Engineer.
+> **Governing Skill:** [video-motion-graphics](../skills/EDLFCPX/video-motion-graphics/SKILL.md)
+>
+> You are acting as a Documentary Researcher, Visual Editor, and DaVinci Resolve Automation Engineer.
 
 Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V5` with `A5` in standard `1. Assembly <rate> <HDR-or-SDR>` templates, or `V1` with `A5`/`A6` in simple timelines) alongside the reference script in `<proj_dir>`, identify key moments where real-world people, historical events, institutions, companies, games/software, locations, or physical objects are discussed, source **100% authentic archival/editorial photographs**, stage them into `<proj_dir>/02_Footage/Images/` (with originals in `raw/` — or `<proj_dir>/img/` in legacy layouts), import them into the Media Pool bin **`"B-Roll"`**, and insert them onto **Video Track 7 (`V7`)** sample-accurately synced to their exact spoken spans (avoiding collisions with any **`V9`** Motion Graphics and keeping **`V8` / `V6`** strictly untouched for color grading and effects).
 

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Summarize media"
+  short_description: "Summarize spoken content from audio or video recordings."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

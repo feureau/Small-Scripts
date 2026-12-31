@@ -104,9 +104,12 @@ def refine_seams(
         src_in = int(ev["src_in"])
         src_out = int(ev["src_out"])
 
+        rej_guard = scale(3)
+        valley_win = scale(16)
+        rej_overlap = scale(4)
         rejs = rej_by_src.get(src_id, [])
-        drop_before = max((r[1] for r in rejs if r[1] <= src_in), default=None)
-        drop_after = min((r[0] for r in rejs if r[0] >= src_out), default=None)
+        drop_before = max((r[1] for r in rejs if r[1] <= src_in + rej_overlap), default=None)
+        drop_after = min((r[0] for r in rejs if r[0] >= src_out - rej_overlap), default=None)
 
         is_sentence_end = str(ev.get("text", "")).strip().endswith((".", "?", "!"))
         active_post_roll = sentence_end_post_roll_frames if is_sentence_end else post_roll_frames
@@ -116,29 +119,29 @@ def refine_seams(
             th_floor = max(-65.0, th["th_floor_db"])
 
             # Pre-roll: walk outward past leading consonant onset, then add pre_roll_frames
-            min_allowed_in = (drop_before + 2) if drop_before is not None else 0
+            min_allowed_in = min(max(src_in, drop_before + 1), drop_before + rej_guard) if drop_before is not None else 0
             onset_in = _walk_to_floor(rms_db, src_in, -1, scale(4), min_allowed_in, src_in, th_floor, fps)
             # Keep the outer recording handle separate from internal pacing.
             lead = pre_roll_frames if index else max(scale(4), pre_roll_frames)
             target_in = max(min_allowed_in, onset_in - lead)
-            if drop_before is not None and (src_in - drop_before) <= 12:
-                valley_in = _find_deepest_valley_frame(rms_db, min_allowed_in, src_in, fps)
+            if drop_before is not None and (src_in - drop_before) <= valley_win and min_allowed_in <= src_in:
+                valley_in = _find_deepest_valley_frame(rms_db, min(src_in, drop_before + 2), src_in, fps)
                 target_in = max(target_in, valley_in)
 
             # Post-roll: walk outward past trailing consonant decay, then add sentence/mid post-roll
-            max_allowed_out = (drop_after - 2) if drop_after is not None else (
+            max_allowed_out = max(src_in + 1, drop_after - rej_guard) if drop_after is not None else (
                 int(total_frames) if total_frames is not None else src_out + active_post_roll
             )
-            tail_out = _walk_to_floor(rms_db, src_out, 1, scale(4), src_out, max_allowed_out, th_floor, fps)
+            tail_out = _walk_to_floor(rms_db, src_out, 1, scale(4), src_out, max(src_out, max_allowed_out), th_floor, fps)
             target_out = min(max_allowed_out, tail_out + active_post_roll)
-            if drop_after is not None and (drop_after - src_out) <= 12:
-                valley_out = _find_deepest_valley_frame(rms_db, src_out, max_allowed_out, fps)
+            if drop_after is not None and (drop_after - src_out) <= valley_win and src_out <= max_allowed_out:
+                valley_out = _find_deepest_valley_frame(rms_db, src_out, max(src_out, drop_after - 2), fps)
                 target_out = min(target_out, valley_out)
 
             # 3-frame outside-boundary energy guard
             for check_f in range(max(min_allowed_in, target_in - scale(3)), target_in):
                 if _frame_max_rms(rms_db, check_f, fps) > (th_floor + 6.0):
-                    if drop_before is None or (check_f - drop_before) > 2:
+                    if drop_before is None or (check_f - drop_before) > rej_guard:
                         target_in = min(target_in, check_f)
                         seam_flags.append(
                             {
@@ -153,7 +156,7 @@ def refine_seams(
             upper_guard = min(max_allowed_out, target_out + scale(3))
             for check_f in range(target_out, upper_guard):
                 if _frame_max_rms(rms_db, check_f, fps) > (th_floor + 6.0):
-                    if drop_after is None or (drop_after - check_f) > 2:
+                    if drop_after is None or (drop_after - check_f) > rej_guard:
                         target_out = max(target_out, check_f + 1)
                         seam_flags.append(
                             {
@@ -167,14 +170,15 @@ def refine_seams(
             src_in = max(0, target_in)
             src_out = max(src_in + 1, target_out)
         else:
-            src_in = max(drop_before or 0, src_in - pre_roll_frames)
+            min_fb = min(src_in, drop_before + rej_guard) if drop_before is not None else 0
+            src_in = max(min_fb, src_in - pre_roll_frames)
             if total_frames is not None:
                 src_out = min(int(total_frames), src_out + active_post_roll)
             else:
                 src_out = src_out + active_post_roll
 
             if drop_after is not None:
-                src_out = min(src_out, drop_after)
+                src_out = min(src_out, max(int(ev["src_out"]), drop_after - rej_guard))
 
         ev["src_in"] = src_in
         ev["src_out"] = src_out
@@ -191,7 +195,14 @@ def refine_seams(
         same_src = prev["source_id"] == ev["source_id"]
         gap_frames = ev["src_in"] - prev["src_out"]
         rejs = rej_by_src.get(ev["source_id"], [])
-        drop_between = any(r[0] >= prev["src_out"] and r[1] <= ev["src_in"] for r in rejs)
+        raw_prev_out = int(events[idx - 1]["src_out"])
+        raw_cur_in = int(events[idx]["src_in"])
+        tol = max(1, int(4 * float(parse_rate(ev.get("src_rate", "24000/1001"))) / 24 + 0.5))
+        drop_between = any(
+            (r[0] >= raw_prev_out - tol and r[1] <= raw_cur_in + tol)
+            or (prev["src_out"] <= r[0] < ev["src_in"])
+            for r in rejs
+        )
 
         preserve_boundary = protected(prev) or protected(ev)
         if same_src and preserve_boundary and gap_frames < 0:
@@ -207,7 +218,30 @@ def refine_seams(
         if limit is None:
             rate = parse_rate(ev.get("src_rate", "24000/1001"))
             limit = 29 if cutlist.get("timing_version", 1) == 1 and nominal(rate) == 24 else int(rate * 6 / 5)
-        if same_src and gap_frames <= limit and not drop_between and not preserve_boundary:
+
+        bridged_speech_gap = False
+        if same_src and not drop_between and not preserve_boundary and gap_frames > limit:
+            sid = ev["source_id"]
+            if sid in rms_cache:
+                rate_f = float(parse_rate(ev.get("src_rate", "24000/1001")))
+                if 0 < gap_frames <= int(rate_f * 6):
+                    rms_db, th = rms_cache[sid]
+                    active_f = sum(
+                        1 for f in range(prev["src_out"], ev["src_in"])
+                        if _frame_max_rms(rms_db, f, rate_f) > (th["th_core_db"] + 6.0)
+                    )
+                    if active_f >= max(1, int(6 * rate_f / 24 + 0.5)):
+                        bridged_speech_gap = True
+                        seam_flags.append(
+                            {
+                                "event_id": prev["event_id"],
+                                "side": "bridge",
+                                "note": "bridged_untranscribed_speech_gap",
+                                "gap_frames": gap_frames,
+                            }
+                        )
+
+        if same_src and (gap_frames <= limit or bridged_speech_gap) and not drop_between and not preserve_boundary:
             prev["src_out"] = max(prev["src_out"], ev["src_out"])
             prev["text"] = f"{prev['text']} {ev['text']}".strip()
             prev["word_ids"] = list(prev.get("word_ids", [])) + list(ev.get("word_ids", []))

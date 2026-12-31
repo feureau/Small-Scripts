@@ -1,5 +1,7 @@
 # YouTube Uploader JSON Serializer
 
+> **Governing Skill:** [video-seo-packaging](../skills/SEO/video-seo-packaging/SKILL.md)
+
 Convert approved YouTube copy into the exact sidecar accepted by Programming/yt.py. This prompt does not independently rewrite titles or descriptions.
 
 ## Read first
@@ -14,6 +16,7 @@ Read ./YouTube_Packaging_Common.md from disk. It owns mode handling, source fide
 - Preserve the selected/default title. For five-block input this is Title 1; it must match JSON title exactly after removing only the code fence.
 - If approved copy is missing, invoke the appropriate copy prompt within the user's authorized scope, or identify the missing input. Do not make up approval, silently write a second version, or guess the mode where it materially changes the output.
 - A Short must retain its Short description. Do not add long-video chapters or length quotas.
+- **Skip outro/thanks clips** (typically the final chapter in a Shorts split set, e.g., `*_Outro_*`): do **not** generate `-youtube.json` sidecars for outro/thanks-for-watching clips.
 - Alternative titles, thumbnail filenames, research, and test hypotheses belong in the packaging brief, not as extra uploader fields.
 
 ## Exact schema
@@ -55,7 +58,7 @@ For **batch chapter-split Shorts** (`<base>-shorts.json` or `main.json`), return
 ## Validation
 
 - Parse the written JSON using json.loads(). Require exactly the schema keys above and their declared types.
-- Apply the shared title, assembled-description UTF-8 byte limit, tag-count/per-tag sanitizer rules, and platform effective tag-length calculation.
+- Apply the shared title, assembled-description UTF-8 byte limit, tag-count/per-tag sanitizer rules (**strictly `1-30` ASCII letters/numbers/spaces `^[A-Za-z0-9 ]{1,30}$` with no hyphens, punctuation, or outer whitespace**), and platform effective tag-length calculation.
 - Confirm no duplicate terminal hashtag line in description, and no duplicate hashtags in the array.
 - Validate title and description against the relevant source copy prompt without duplicating its creative rules here.
 - For single-file workflows, require the exact target stem and `<base>-youtube.json` filename, including for rendered Shorts. Do not write a second single-object `{title, description, ...}` JSON beside the video; the uploader's fuzzy matching can choose the wrong one.

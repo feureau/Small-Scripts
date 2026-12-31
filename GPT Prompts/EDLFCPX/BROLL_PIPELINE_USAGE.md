@@ -4,6 +4,8 @@ Each library item needs native src_fps (e.g. "24000/1001"), decoded total_frames
 
 # B-roll pipeline usage (speech_edit_engine)
 
+> **Governing Skill:** [video-broll-curation](../skills/EDLFCPX/video-broll-curation/SKILL.md)
+>
 > Canonical copy lives here in `GPT Prompts/EDLFCPX` alongside the pipeline specs. **Read [ENVIRONMENT_AND_ENGINE.md](ENVIRONMENT_AND_ENGINE.md) first** — always invoke `C:\Users\Feureau\AppData\Local\Programs\Python\Python313\python.exe` directly (no bare `python`/`py`, no `.venv`/`uv`/`--target`) with `HF_HOME=F:\Program Files\AI\hf_cache` and `HF_HUB_OFFLINE=1`. The Blitzo project paths below are a worked example; swap in your own project dir, cutlist, library index, and ceilings. Engine implementation: `speech_edit_engine/broll.py` in `F:\GitHub\Small-Scripts\GPT Prompts\EDLFCPX\speech_edit_engine`.
 
 The B-roll intercut workflow is now a first-class engine module (`speech_edit_engine.broll`),

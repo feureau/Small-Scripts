@@ -1,5 +1,6 @@
 > **Before execution, read the [shared frame-rate contract](OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
 
+> **Governing Skill:** [video-speech-edit](../skills/EDLFCPX/video-speech-edit/SKILL.md)
 > **Required workflow** — Read the [shared Resolve interchange and speech safeguards](OTIO_Resolve_Interoperability.md) before execution. Check the final spoken CTA independently from the script. Audit all removed speech and deliver the requested presenter layer. This takes precedence over conflicting defaults below.
 
 You are acting as an elite Video Editor and Offline NLE Interchange Engineer (`Resolve_OTIO v1.0` `.otio` / CMX 3600 `.edl` / FCP7 `.xml`).

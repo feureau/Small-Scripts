@@ -1,6 +1,7 @@
 > **Before execution, read the [shared frame-rate contract](OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
 
 # Remotion motion graphics for an edited timeline
+> **Governing Skill:** [video-motion-graphics](../skills/EDLFCPX/video-motion-graphics/SKILL.md)
 > **Required workflow** — Read the [shared Resolve interchange and speech safeguards](OTIO_Resolve_Interoperability.md) before execution. Reconcile the reviewed presenter and current insert timing before rendering. Honor reserved graphics cues and recheck all affected renders after changes. This takes precedence over conflicting defaults below.
 
 
@@ -48,6 +49,8 @@ Start with what the cue should help the viewer notice or understand. Choose the 
 Set a shared type hierarchy, palette, motion pace, easing, and stagger for the project. Derive them from the approved look and the energy of the edited narration. Apply the same system to third-party and custom cues. Keep recurring graphics consistent and reserve larger motion for the emphasis the voice gives it.
 
 ## 2. Prepare a fresh project and source assets
+
+> **Start from the canonical template (`remocn-studio-template\init_studio.py`)** in `F:\GitHub\Motion Graphics Library\remocn-studio-template\` and follow [PIPELINE.md](PIPELINE.md) Stage 3–4 (`bind-cues`, `inspect-gfx-gaps` presentation-driven appraisal with no hardcoded max-gap cap, `render_pipeline.mjs --mode verify` 50%/85% dual-frame QA, `place-gfx`, and `audit-resolve`).
 
 Use `<project>/05_GFX_Audio/motion_graphics/studio/` in the numbered layout, or `<part>/motion_graphics/studio/` in an established per-part layout. Keep the source project, dependencies, credited images, review files, and exports in the project folder. Place editable media references and final exports at their durable paths before import. Keep temporary scripts, manifests, intermediate media, and contact sheets inside the project. Use `<part>/motion_graphics/.work/` or `<project>/05_GFX_Audio/motion_graphics/.work/` for scratch work.
 

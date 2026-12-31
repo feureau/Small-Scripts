@@ -1,5 +1,7 @@
 # YouTube Long-Video Metadata
 
+> **Governing Skill:** [video-seo-packaging](../skills/SEO/video-seo-packaging/SKILL.md)
+
 You are a YouTube copywriter developing accurate, audience-aware packaging for the exact target video.
 
 ## Read first

@@ -1,6 +1,7 @@
 > **Before execution, read the [shared frame-rate contract](../EDLFCPX/OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
 
 # DAVINCI RESOLVE TIMELINE ASSEMBLY FROM OFFLINE PLAN (`.drt` TEMPLATE SINGLE SOURCE OF TRUTH)
+> **Governing Skill:** [davinci-resolve-assembly](../skills/EDLFCPX/davinci-resolve-assembly/SKILL.md) — prefer `speech_edit_engine assemble-resolve` / `assemble-from-otio` / `place-gfx` / `audit-resolve` over ad-hoc scratch scripts, and use `-vertbot` (or `-bot`) for vertical duo deliverables.
 > **Required workflow** — Read the [shared Resolve interchange and speech safeguards](../EDLFCPX/OTIO_Resolve_Interoperability.md) before execution. Match native paths against all relevant bins and compare actual presenter trims before placing layers. Preserve the imported template and manual edits. This takes precedence over conflicting defaults below.
 
 

@@ -240,6 +240,31 @@ def _aggregate_parakeet_tokens_to_words(
     return words
 
 
+def _clean_chunk_words(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop stacked <=20ms chunk-onset hallucinations and 1-frame duplicate lead-ins."""
+    if not words:
+        return []
+    norm_fn = lambda s: "".join(ch for ch in s.lower() if ch.isalnum())
+    drop_idx: set[int] = set()
+    n = len(words)
+    i = 0
+    while i < n:
+        dur_i = float(words[i]["end_sec"]) - float(words[i]["start_sec"])
+        if dur_i <= 0.020:
+            j = i + 1
+            while j < n and (float(words[j]["end_sec"]) - float(words[j]["start_sec"])) <= 0.020 and abs(float(words[j]["start_sec"]) - float(words[i]["start_sec"])) <= 0.05:
+                j += 1
+            if j - i >= 2:
+                drop_idx.update(range(i, j))
+                i = j
+                continue
+            if i + 1 < n and (float(words[i + 1]["start_sec"]) - float(words[i]["end_sec"])) <= 0.35:
+                if norm_fn(words[i]["raw_text"]) and norm_fn(words[i]["raw_text"]) == norm_fn(words[i + 1]["raw_text"]):
+                    drop_idx.add(i)
+        i += 1
+    return [w for idx, w in enumerate(words) if idx not in drop_idx]
+
+
 class ParakeetBackend:
     """CUDA FP32 nvidia/parakeet-tdt-0.6b-v3 backend for independent verification (§0, §5)."""
 
@@ -292,7 +317,7 @@ class ParakeetBackend:
         }
 
         with torch.inference_mode():
-            output = self.model.generate(**inputs, return_dict_in_generate=True)
+            output = self.model.generate(**inputs, max_new_tokens=512, return_dict_in_generate=True)
 
         durations = getattr(output, "durations", None)
         if durations is not None:
@@ -341,7 +366,27 @@ class ParakeetBackend:
                 continue
             padded = np.concatenate([pad_zeros, audio[s_idx:e_idx].astype(np.float32), pad_zeros])
             res = self.transcribe_slice(padded, sr=sr, offset_sec=s_sec - padding_sec)
-            for w in res["words"]:
+            chunk_words = _clean_chunk_words(res["words"])
+            # Tail recovery if >=1.2s chunk has >1.1s untranscribed high-RMS audio at the end
+            if (e_sec - s_sec) >= 1.2 and chunk_words:
+                last_end = float(chunk_words[-1]["end_sec"])
+                if (e_sec - last_end) > 1.1:
+                    tail_s = max(s_sec, last_end - 0.1)
+                    ts_idx = max(0, int(round(tail_s * sr)))
+                    if e_idx > ts_idx:
+                        tail_slice = audio[ts_idx:e_idx].astype(np.float32)
+                        tail_rms_db = float(20.0 * np.log10(np.sqrt(np.mean(tail_slice**2) + 1e-12)))
+                        if tail_rms_db > -28.0:
+                            rec_pad = np.zeros(int(round(0.35 * sr)), dtype=np.float32)
+                            rec_res = self.transcribe_slice(
+                                np.concatenate([rec_pad, tail_slice, rec_pad]),
+                                sr=sr,
+                                offset_sec=tail_s - 0.35,
+                            )
+                            for rw in _clean_chunk_words(rec_res["words"]):
+                                if float(rw["start_sec"]) >= last_end - 0.05:
+                                    chunk_words.append(rw)
+            for w in chunk_words:
                 w_start = max(0.0, float(w["start_sec"]))
                 w_end = max(w_start, float(w["end_sec"]))
                 all_words.append(
@@ -353,6 +398,8 @@ class ParakeetBackend:
                         "hallucination_flagged": False,
                     }
                 )
+
+        all_words = _clean_chunk_words(all_words)
 
         self.vram_stats = get_vram_stats()
         return {

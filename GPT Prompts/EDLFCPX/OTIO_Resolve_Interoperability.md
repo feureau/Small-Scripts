@@ -2,6 +2,8 @@
 
 # Resolve editing and interchange contract
 
+> **Governing Skill:** [davinci-resolve-assembly](../skills/EDLFCPX/davinci-resolve-assembly/SKILL.md)
+
 Apply this to all presenter, insert, graphics and combined workflows, including custom scripts. Current explicit user choices take priority. Retain project-specific safety, source-approval and editorial restrictions. Resolve conflicting instructions before using affected footage.
 
 ## Intake and delivery

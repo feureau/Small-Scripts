@@ -1,0 +1,12 @@
+interface:
+  display_name: "vidIQ Video Generation"
+  short_description: "Generate a new video from a prompt, script, or picture"
+  default_prompt: "Use $vidiq-video-generation to make a 20-second video about surfing in Santa Cruz."
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "vidiq"
+      description: "AI video generation from vidIQ"
+      transport: "streamable_http"
+      url: "https://mcp.vidiq.com/mcp"

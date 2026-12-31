@@ -185,6 +185,89 @@ class TestAudioAndSeams(unittest.TestCase):
             self.assertEqual(len(refined["events"]), 1)
             self.assertEqual(refined["events"][0]["text"], "first second")
 
+    def test_60fps_refine_seams_respects_rej_guard_and_bridges_active_speech_gap(self):
+        sr = 16000
+        rng = np.random.default_rng(21)
+        noise = lambda d: (0.001 * rng.standard_normal(int(round(d * sr)))).astype(np.float32)
+        # 0..1s quiet, 1..2.5s active speech, 2.5..2.8s silence, 2.8..3.4s active rejected word,
+        # 3.4..6.0s active speech (with 2.0s untranscribed speech in middle)
+        audio = np.concatenate([
+            noise(1.0),
+            _make_sine(1.5, amp=0.25, sr=sr),
+            noise(0.3),
+            _make_sine(0.6, amp=0.25, sr=sr),
+            _make_sine(2.6, amp=0.25, sr=sr),
+            noise(0.5),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            wav = tmp_path / "fb60.wav"
+            sf.write(str(wav), audio, sr, subtype="PCM_16")
+            cutlist_in = tmp_path / "in60.json"
+            cutlist_out = tmp_path / "out60.json"
+            write_json(
+                cutlist_in,
+                {
+                    "schema_version": "1.0.0",
+                    "record_fps": [60, 1],
+                    "sources": [{"source_id": "SRC_001", "content_sha256_head_tail": "abc"}],
+                    "extractions": [{"source_id": "SRC_001", "fullband_wav": str(wav)}],
+                    "events": [
+                        {
+                            "event_id": "EV_0001",
+                            "source_id": "SRC_001",
+                            "source_path": "dummy.mkv",
+                            "src_in": 60,
+                            "src_out": 150,
+                            "total_src_frames": 390,
+                            "src_rate": "60/1",
+                            "a5_stream_ordinal": 0,
+                            "a5_channel": 0,
+                            "text": "Rowling.",
+                            "word_ids": ["W_1"],
+                            "words": [],
+                        },
+                        {
+                            "event_id": "EV_0002",
+                            "source_id": "SRC_001",
+                            "source_path": "dummy.mkv",
+                            "src_in": 204,
+                            "src_out": 240,
+                            "total_src_frames": 390,
+                            "src_rate": "60/1",
+                            "a5_stream_ordinal": 0,
+                            "a5_channel": 0,
+                            "text": "fiction.",
+                            "word_ids": ["W_2"],
+                            "words": [],
+                        },
+                        {
+                            "event_id": "EV_0003",
+                            "source_id": "SRC_001",
+                            "source_path": "dummy.mkv",
+                            "src_in": 345,  # 105f > 72f coalesce limit, active speech inside
+                            "src_out": 360,
+                            "total_src_frames": 390,
+                            "src_rate": "60/1",
+                            "a5_stream_ordinal": 0,
+                            "a5_channel": 0,
+                            "text": "suspects",
+                            "word_ids": ["W_3"],
+                            "words": [],
+                        },
+                    ],
+                    "rejected_takes": [
+                        {"take_id": "T_REJ", "source_id": "SRC_001", "src_in": 168, "src_out": 200, "text": "But"}
+                    ],
+                },
+            )
+            refined = refine_seams(cutlist_in, cutlist_out)
+            # EV_0001 must stop >= 8 frames before rejected 'But' at 168 (<= 160)
+            self.assertLessEqual(refined["events"][0]["src_out"], 160)
+            # EV_0002 and EV_0003 must bridge across the active speech gap
+            self.assertEqual(len(refined["events"]), 2)
+            self.assertEqual(refined["events"][1]["text"], "fiction. suspects")
+
 
 if __name__ == "__main__":
     unittest.main()

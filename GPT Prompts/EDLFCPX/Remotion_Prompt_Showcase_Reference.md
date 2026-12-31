@@ -2,6 +2,8 @@
 
 # Remotion Prompt Showcase reference
 
+> **Governing Skill:** [video-motion-graphics](../skills/EDLFCPX/video-motion-graphics/SKILL.md)
+
 Use this index when designing kinetic typography, animated interview overlays, or full-frame motion graphics. It covers all 25 entries across the three public Showcase pages checked on 2026-12-04. The links open the creator's published prompt and example. Each short description gives an editorial use for the technique. [Showcase page 1](https://www.remotion.dev/prompts) · [Page 2](https://www.remotion.dev/prompts/2) · [Page 3](https://www.remotion.dev/prompts/3)
 
 ## Pick references for the cue

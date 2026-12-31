@@ -1,0 +1,5 @@
+interface:
+  display_name: "Remove or replace objects"
+  short_description: "Remove or replace objects, people, and backgrounds in photos."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

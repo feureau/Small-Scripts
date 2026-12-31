@@ -1,0 +1,5 @@
+interface:
+  display_name: "Standardize headshots"
+  short_description: "Standardize team headshots with matching crops and backgrounds."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

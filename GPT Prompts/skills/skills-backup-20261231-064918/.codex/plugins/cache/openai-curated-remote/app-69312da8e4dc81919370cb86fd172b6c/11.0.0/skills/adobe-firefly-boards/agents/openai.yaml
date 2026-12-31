@@ -1,0 +1,5 @@
+interface:
+  display_name: "Firefly boards"
+  short_description: "Create and curate mood boards with Adobe Firefly."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

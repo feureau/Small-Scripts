@@ -6,6 +6,9 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +65,7 @@ def probe_audio_stream_levels(media_path: Path, stream_ordinal: int, sample_sec:
         "-y",
         "-i",
         str(media_path),
+        "-vn",
         "-map",
         f"0:a:{stream_ordinal}",
         "-t",
@@ -141,8 +145,9 @@ def select_recommended_vocal_input(audio_info: list[dict[str, Any]]) -> dict[str
 def probe_media_file(
     media_path: str | Path,
     source_id: str | None = None,
-    astats_sec: int = 60,
+    astats_sec: int = 20,
     measure_levels: bool = True,
+    workers: int = 4,
 ) -> dict[str, Any]:
     """Probe a media file for video/audio streams, PTS offsets, frame count, and audio levels."""
     path = Path(media_path).resolve()
@@ -181,12 +186,21 @@ def probe_media_file(
     audio_info: list[dict[str, Any]] = []
     preceding_channels = 0
 
+    # Measure audio stream levels concurrently for multi-track OBS recordings
+    levels_by_ord: dict[int, list[dict[str, Any]]] = {}
+    if measure_levels and audio_streams:
+        max_w = max(1, min(int(workers), len(audio_streams)))
+        with ThreadPoolExecutor(max_workers=max_w) as pool:
+            futs = {a_ord: pool.submit(probe_audio_stream_levels, path, a_ord, sample_sec=astats_sec) for a_ord in range(len(audio_streams))}
+            for a_ord, fut in futs.items():
+                levels_by_ord[a_ord] = fut.result()
+
     for a_ord, a_stream in enumerate(audio_streams):
         ch_count = int(a_stream.get("channels") or 1)
         a_start_time = float(a_stream.get("start_time") or 0.0)
         offset_sec = round(a_start_time - video_start_time, 6)
 
-        levels = probe_audio_stream_levels(path, a_ord, sample_sec=astats_sec) if measure_levels else []
+        levels = levels_by_ord.get(a_ord, []) if measure_levels else []
         if not levels:
             levels = [{"channel": c, "rms_db": None, "peak_db": None} for c in range(ch_count)]
 
@@ -249,8 +263,9 @@ def probe_media_file(
 def probe_inputs(
     inputs: list[str | Path],
     out_path: str | Path | None = None,
-    astats_sec: int = 60,
+    astats_sec: int = 20,
     measure_levels: bool = True,
+    workers: int = 4,
 ) -> dict[str, Any]:
     """Probe one or more media files or directories of media files."""
     media_files: list[Path] = []
@@ -264,15 +279,44 @@ def probe_inputs(
 
     # Deduplicate and sort chronologically by filename
     unique_files = sorted({p.resolve() for p in media_files}, key=lambda x: x.name)
-    probed = [
-        probe_media_file(
-            f,
-            source_id=f"SRC_{idx + 1:03d}",
-            astats_sec=astats_sec,
-            measure_levels=measure_levels,
-        )
-        for idx, f in enumerate(unique_files)
-    ]
+    total = len(unique_files)
+    if total > 1 and int(workers) > 1:
+        indexed_results: list[dict[str, Any] | None] = [None] * total
+        done_count = 0
+
+        def _probe_one(idx: int, f: Path) -> tuple[int, dict[str, Any], float]:
+            t0 = time.monotonic()
+            res = probe_media_file(
+                f,
+                source_id=f"SRC_{idx + 1:03d}",
+                astats_sec=astats_sec,
+                measure_levels=measure_levels,
+                workers=2,
+            )
+            return idx, res, time.monotonic() - t0
+
+        with ThreadPoolExecutor(max_workers=int(workers)) as pool:
+            futs = [pool.submit(_probe_one, idx, f) for idx, f in enumerate(unique_files)]
+            for fut in futs:
+                idx, res, elapsed = fut.result()
+                indexed_results[idx] = res
+                done_count += 1
+                print(f"[probe {done_count}/{total}] {unique_files[idx].name} ({elapsed:.1f}s)", file=sys.stderr, flush=True)
+        probed = [r for r in indexed_results if r is not None]
+    else:
+        probed = []
+        for idx, f in enumerate(unique_files):
+            t0 = time.monotonic()
+            probed.append(
+                probe_media_file(
+                    f,
+                    source_id=f"SRC_{idx + 1:03d}",
+                    astats_sec=astats_sec,
+                    measure_levels=measure_levels,
+                    workers=workers,
+                )
+            )
+            print(f"[probe {idx + 1}/{total}] {f.name} ({time.monotonic() - t0:.1f}s)", file=sys.stderr, flush=True)
     manifest = {
         "schema_version": SCHEMA_VERSION,
         "file_count": len(probed),

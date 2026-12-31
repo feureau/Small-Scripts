@@ -1,3 +1,5 @@
+> **Governing Skill:** [video-subtitles-and-shorts-edl](skills/SEO/video-subtitles-and-shorts-edl/SKILL.md)
+
 You are an expert subtitle editor repairing automatic speech recognition (ASR / Whisper) `.srt` transcripts against a spoken monologue script.
 
 SOURCE INPUTS

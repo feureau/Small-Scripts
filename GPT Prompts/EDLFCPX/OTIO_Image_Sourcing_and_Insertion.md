@@ -1,6 +1,8 @@
 > **Before execution, read the [shared frame-rate contract](OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
 
-You are acting as a Documentary Researcher, Visual Editor, and Offline NLE Interchange Engineer (`Resolve_OTIO v1.0` `.otio`).
+> **Governing Skill:** [video-motion-graphics](../skills/EDLFCPX/video-motion-graphics/SKILL.md)
+>
+> You are acting as a Documentary Researcher, Visual Editor, and Offline NLE Interchange Engineer (`Resolve_OTIO v1.0` `.otio`).
 
 Your mission is to analyze the assembled dialogue from `04_Timelines/Assembly/<stem>.otio` / `03_Transcripts/` alongside the project script in `<proj_dir>/01_Docs/`, identify key moments where real-world people, historical events, institutions, companies, hardware/objects, or locations are discussed, source **100% authentic archival/editorial photographs**, validate and inspect every image, and output a standalone **`Resolve_OTIO v1.0` images-only `.otio` timeline** (`<proj_dir>/04_Timelines/Images/<stem>_images.otio`) containing **ONLY the timed image overlay track** (zero duplicate camera video `V1` and zero audio tracks `A1–A6`), synced frame-for-frame to `00:00:00:00` (R fps) and avoiding collisions with `V9` Motion Graphics so it drops cleanly onto **`Video Track 7` (`V7`)** of your already-edited timeline. **Do NOT touch DaVinci Resolve directly.**
 

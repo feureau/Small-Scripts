@@ -1,5 +1,7 @@
 # Method B — Cinematic character storytelling
 
+> **Governing Skill:** Load [youtube-thumbnail-director](../skills/Thumbnail/youtube-thumbnail-director/SKILL.md) alongside [the shared contract](../SEO/YouTube_Packaging_Common.md).
+
 For standalone use, read [the shared contract](../SEO/YouTube_Packaging_Common.md) and the [long-form](SEO_Thumbnail_Long.md) or [Shorts](SEO_Thumbnail_Short.md) workflow. Apply their production and QA steps once. Discussion alone never starts generation.
 
 1. **Choose a moment.** Match the paired title to a specific action or reaction in the transcript. Identify what the viewer should wonder from the image alone. Favor a revealing hesitation, look or change in distance.

@@ -11814,13 +11814,13 @@ class VideoProcessorApp:
                           f"ending in {'/'.join(expected_tops)} (got '{video_basename}').")
                     continue
                 _bot_orient_filter = triggers.get("duo_bot_orientation_filter") or "any"
-                if is_hybrid_duo and _bot_orient_filter != "any":
+                if is_hybrid_duo:
                     _bot_path = self._derive_duo_bot_path(video_path, triggers)
                     if not _bot_path or not os.path.exists(_bot_path):
-                        print(f"  [PRESET SKIP] '{preset_name}': duo_bot_orientation_filter is "
-                              f"'{_bot_orient_filter}', but paired bottom/right video was not found "
-                              f"(expected '{os.path.basename(_bot_path) if _bot_path else ''}').")
+                        print(f"  [PRESET SKIP] '{preset_name}': hybrid-duo requires paired bottom/right video "
+                              f"'{os.path.basename(_bot_path) if _bot_path else ''}' which was not found.")
                         continue
+                if is_hybrid_duo and _bot_orient_filter != "any":
                     if _bot_path not in _bot_info_cache:
                         try:
                             _bi = get_video_info(_bot_path)

@@ -1,0 +1,12 @@
+interface:
+  display_name: "vidIQ Packaging Studio"
+  short_description: "Develop YouTube titles, thumbnails, and scripts"
+  default_prompt: "Use $vidiq-packaging-studio to write and score title options for my video about [topic] and suggest a matching thumbnail concept."
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "vidiq"
+      description: "Hosted creator intelligence from vidIQ"
+      transport: "streamable_http"
+      url: "https://mcp.vidiq.com/mcp"

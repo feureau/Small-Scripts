@@ -1,0 +1,5 @@
+interface:
+  display_name: "Clean up audio"
+  short_description: "Remove background noise and echo from audio or video."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

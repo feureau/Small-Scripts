@@ -1,6 +1,7 @@
 > **Before execution, read the [shared frame-rate contract](OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
 
 # Shared local speech editing, timing and verification contract
+> **Governing Skill:** [video-speech-edit](../skills/EDLFCPX/video-speech-edit/SKILL.md)
 > **Required workflow** — Read the [shared Resolve interchange and speech safeguards](OTIO_Resolve_Interoperability.md) before execution. Preserve intentional off-script speech and sign-offs. Run the removal audit against the original evidence after every revision. This takes precedence over conflicting defaults below.
 
 

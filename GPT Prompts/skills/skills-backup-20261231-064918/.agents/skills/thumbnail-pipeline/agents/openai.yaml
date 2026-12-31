@@ -1,0 +1,4 @@
+interface:
+  display_name: "Thumbnail Pipeline"
+  short_description: "Build and review frame-based YouTube thumbnail tests"
+  default_prompt: "Use $thumbnail-pipeline to make title and thumbnail pairs for this video and show the recommended A/B/C test."

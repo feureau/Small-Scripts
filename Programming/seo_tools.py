@@ -972,8 +972,9 @@ def cmd_repair(args) -> int:
                         rep[-1] = transfer_surface(rep[-1], [a_s[-1]])
                         if split_punct(a_s[0])[1][:1].isupper() and rep[0][:1].islower():
                             rep[0] = rep[0][:1].upper() + rep[0][1:]
-                        hunks.append(Hunk(a_ids[0], a_ids[-1] + 1, s_ids[0], s_ids[-1] + 1, "autofix",
-                                          "spelling / diacritics / compound", rep))
+                        hunks.append(Hunk(a_ids[0], a_ids[-1] + 1, s_ids[0], s_ids[-1] + 1,
+                                          cls="autofix", kind="spelling / diacritics / compound",
+                                          replacement=rep))
                 k = ka
 
         # 2) non-equal regions, expanded to whole tokens and merged

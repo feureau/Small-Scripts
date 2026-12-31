@@ -1,0 +1,5 @@
+interface:
+  display_name: "Match style"
+  short_description: "Match photos to a reference image or named visual style."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

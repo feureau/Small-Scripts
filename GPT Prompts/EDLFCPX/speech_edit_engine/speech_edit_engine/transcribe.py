@@ -89,6 +89,7 @@ def transcribe_sources(
                 ch_copy["thresholds"] = thresholds
                 chunks_out.append(ch_copy)
 
+            total_src_frames = v_info.get("total_src_frames")
             clip_legacy_words: list[dict[str, Any]] = []
             for w in asr_res["words"]:
                 word_counter += 1
@@ -98,6 +99,10 @@ def transcribe_sources(
                 e_sec = float(w["end_sec"])
                 src_in_f = math.floor(Fraction(str(s_sec)) * src_fps)
                 src_out_f = max(src_in_f + 1, math.ceil(Fraction(str(e_sec)) * src_fps))
+                if total_src_frames is not None:
+                    tf = int(total_src_frames)
+                    src_out_f = min(tf, src_out_f)
+                    src_in_f = min(max(0, src_out_f - 1), src_in_f)
 
                 w_entry = {
                     "word_id": f"W_{word_counter:06d}",

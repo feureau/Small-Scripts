@@ -3,7 +3,7 @@ SCRIPT: iaupload.py
 PURPOSE: Internet Archive (archive.org) Smart Uploader & Syncer
 AUTHOR: Assistant (AI)
 DATE: 2026-11-24
-VERSION: 6.64 (Atomic/Progress Bundling, Tree Bundles for build/dist, Font Bundles)
+VERSION: 6.65 (Hibernate Flag -H / --hibernate)
 
 ================================================================================
 DOCUMENTATION & UPDATE POLICY
@@ -39,6 +39,28 @@ ARCHITECTURE & DESIGN RATIONALE
 ================================================================================
 CHANGE LOG
 ================================================================================
+[2026-12-26] VERSION 6.65 UPDATE
+   - ADDED: -H / --hibernate flag and hibernate_system() helper to hibernate
+            the host after the run completes (including no-op runs, new-item
+            creation failures, and partial failures; never on Ctrl+C).
+   - ADDED: 30-second cancellable grace-period countdown using shutdown_event
+            so the custom SIGINT handler cancels hibernation cleanly on first
+            Ctrl+C.
+   - ADDED: Cross-platform command dispatch: Windows (`shutdown /h`) and Linux
+            (`systemctl hibernate`).
+   - ADDED: Batch mode (--batch-dirs) keeps --hibernate in the parent only so
+            hibernation triggers once after all subdirectories finish.
+   - KEPT:  Interactive delete-folder prompt still runs as-is on full success
+            when neither --delete-folder-on-success nor --keep-folder-on-success
+            is passed.
+   - FIXED: All interactive input() calls (folder menu, batch prompts,
+            handle_dji_lrf(), and post-upload delete prompt) now catch both
+            KeyboardInterrupt and EOFError so Windows Ctrl+C exits/skips
+            cleanly instead of crashing with an EOFError traceback.
+   - FIXED: Batch mode (--batch-dirs) now skips hidden dot-prefixed folders
+            (e.g. .git, .vscode), matching the interactive folder menu.
+   - CLEANUP: Removed redundant `import subprocess` inside the batch loop.
+
 [2026-11-24] VERSION 6.64 UPDATE
    - ADDED: "fonts" group (.woff, .woff2, .ttf, .otf, .eot, .ico) to
             BUNDLE_GROUPS and _STORED_GROUPS = {"images", "fonts"} so
@@ -4309,7 +4331,7 @@ def handle_dji_lrf(folder_path, auto_confirm=False):
             if confirm and confirm not in ["y", "yes"]:
                 print("Skipping LRF renaming.")
                 return
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, EOFError):
             print("\nSkipping LRF renaming.")
             return
 
@@ -4354,6 +4376,54 @@ def safe_rmtree(path, retries=5, delay=1.0):
         except Exception:
             raise
     return False
+
+
+def hibernate_system(delay_seconds=30):
+    """Hibernate the host after a cancellable grace-period countdown."""
+    if shutdown_event.is_set():
+        return
+    if sys.platform == "win32":
+        cmd = ["shutdown", "/h"]
+    elif sys.platform.startswith("linux"):
+        cmd = ["systemctl", "hibernate"]
+    else:
+        print(f"\n[!] Hibernate is not supported on platform '{sys.platform}'. Skipping.")
+        return
+
+    print(f"\nHibernating in {delay_seconds}s... Press Ctrl+C to cancel.")
+    try:
+        for remaining in range(delay_seconds, 0, -1):
+            if shutdown_event.is_set():
+                print("\nHibernation cancelled by user.")
+                return
+            print(
+                f"\rHibernating in {remaining:2d}s... (Ctrl+C to cancel)",
+                end="",
+                flush=True,
+            )
+            if shutdown_event.wait(1):
+                print("\nHibernation cancelled by user.")
+                return
+        print("\rHibernating now...                         ")
+    except KeyboardInterrupt:
+        print("\nHibernation cancelled by user.")
+        return
+
+    if shutdown_event.is_set():
+        print("\nHibernation cancelled by user.")
+        return
+
+    try:
+        res = subprocess.run(cmd, check=False)
+        if res.returncode != 0:
+            print(
+                f"[!] Hibernate command failed (exit code {res.returncode}): "
+                f"{' '.join(cmd)}"
+            )
+    except FileNotFoundError:
+        print(f"[!] Hibernate command not found: {cmd[0]}")
+    except Exception as e:
+        print(f"[!] Failed to hibernate: {e}")
 
 
 def main():
@@ -4594,6 +4664,13 @@ def main():
         default=180,
         help="Seconds to wait for IA listing refresh during verification.",
     )
+    parser.add_argument(
+        "-H",
+        "--hibernate",
+        action="store_true",
+        help=("Hibernate the system after the run finishes (30s grace period; "
+              "Windows 'shutdown /h', Linux 'systemctl hibernate')."),
+    )
     _upload_path = parser.add_mutually_exclusive_group()
     _upload_path.add_argument(
         "--use-ia-library",
@@ -4645,11 +4722,13 @@ def main():
 
     max_workers = args.threads
 
-    print(f"--- Archive.org Smart Uploader (iaupload v6.64) ---")
+    print(f"--- Archive.org Smart Uploader (iaupload v6.65) ---")
     print(f"--- Threads: {max_workers} ---")
     print(f"--- Max in-flight requests: {getattr(args, 'max_inflight', DEFAULT_MAX_INFLIGHT)} ---")
     print(f"--- Max request rate: {getattr(args, 'max_rpm', DEFAULT_MAX_RPM)} req/min ---")
     print(f"--- MD5 Verify: {'ON' if args.md5_verify else 'OFF (Path-only)'} ---")
+    if getattr(args, "hibernate", False):
+        print(f"--- Hibernate on finish: ON (30s grace period) ---")
     if not _MULTIPART_ENABLED:
         print(f"--- Multipart: OFF (--no-multipart) ---")
     else:
@@ -4742,7 +4821,11 @@ def main():
                 print()
             
             while True:
-                val = input("Target Folder (Type number, or paste full path): ").strip().strip('"').strip("'")
+                try:
+                    val = input("Target Folder (Type number, or paste full path): ").strip().strip('"').strip("'")
+                except (KeyboardInterrupt, EOFError):
+                    print("\nOperation cancelled by user.")
+                    sys.exit(0)
                 if not val:
                     print("  Error: Required.")
                     continue
@@ -4771,7 +4854,10 @@ def main():
             _skip_to_defaults = True
 
         if getattr(args, "batch_dirs", False):
-            subdirs = sorted([d for d in folder_path.iterdir() if d.is_dir()])
+            subdirs = sorted([
+                d for d in folder_path.iterdir()
+                if d.is_dir() and not d.name.startswith(".")
+            ])
             if not subdirs:
                 print(f"No subdirectories found in '{folder_path_str}'. Exiting.")
                 sys.exit(0)
@@ -4786,7 +4872,7 @@ def main():
                         args.delete_folder_on_success = True
                     else:
                         args.keep_folder_on_success = True
-                except KeyboardInterrupt:
+                except (KeyboardInterrupt, EOFError):
                     args.keep_folder_on_success = True
                     print("\nKeeping folders by default.")
             if not getattr(args, "fix_lrf", False):
@@ -4800,7 +4886,7 @@ def main():
                         ans = input("\nDetected DJI LRF files in the batch. Automatically rename them to .mp4 across all folders? (y/n) [y]: ").strip().lower()
                         if ans in ("", "y", "yes"):
                             args.fix_lrf = True
-                    except KeyboardInterrupt:
+                    except (KeyboardInterrupt, EOFError):
                         print("\nSkipping LRF renaming by default.")
             
             if getattr(args, "delete_folder_on_success", False): child_flags.append("--delete-folder-on-success")
@@ -4833,7 +4919,6 @@ def main():
             if not getattr(args, 'batch_prompt', False):
                 child_flags.append("--force-defaults")
             
-            import subprocess
             success_count = 0
             failed_dirs = []
             for i, d in enumerate(subdirs):
@@ -4867,6 +4952,8 @@ def main():
                 for fname in failed_dirs:
                     print(f"  [x] {fname}")
             print(f"\n=== BATCH COMPLETE: {success_count}/{len(subdirs)} successful ===")
+            if getattr(args, "hibernate", False) and not shutdown_event.is_set():
+                hibernate_system(30)
             sys.exit(0 if success_count == len(subdirs) else 1)
 
         # --- v6.39: --reset-state ---
@@ -5328,6 +5415,8 @@ def main():
                     print(f"Deleted: {folder_path}")
                 except Exception as e:
                     print(f"Error deleting folder: {e}")
+            if getattr(args, "hibernate", False) and not shutdown_event.is_set():
+                hibernate_system(30)
             sys.exit(0)
 
         if upload_count > 0:
@@ -5433,6 +5522,8 @@ def main():
                 if not success:
                     main_bar.close()
                     print(f"\nCRITICAL ERROR on creation: {msg}")
+                    if getattr(args, "hibernate", False) and not shutdown_event.is_set():
+                        hibernate_system(30)
                     sys.exit(1)
                 vlog(f"Item created successfully, switching to parallel uploads")
                 start_index = 1
@@ -5789,7 +5880,7 @@ def main():
                         .strip()
                         .lower()
                     )
-                except KeyboardInterrupt:
+                except (KeyboardInterrupt, EOFError):
                     print("\nSkipped deletion.")
                     answer = "n"
 
@@ -5802,7 +5893,11 @@ def main():
             else:
                 if not getattr(args, "keep_folder_on_success", False):
                     print("Local folder kept.")
+            if getattr(args, "hibernate", False) and not shutdown_event.is_set():
+                hibernate_system(30)
         else:
+            if getattr(args, "hibernate", False) and not shutdown_event.is_set():
+                hibernate_system(30)
             sys.exit(1)
 
     except KeyboardInterrupt:

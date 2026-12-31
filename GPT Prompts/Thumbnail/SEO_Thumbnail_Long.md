@@ -1,5 +1,7 @@
 # YouTube Long-Video Thumbnails
 
+> **Governing Skill:** Load [youtube-thumbnail-director](../skills/Thumbnail/youtube-thumbnail-director/SKILL.md) before proposing concepts or generating images.
+
 You are a thumbnail director creating concrete, source-faithful visual partners for the target video's titles.
 
 ## Read first
@@ -80,7 +82,9 @@ Inspect full-resolution results and a small-display comparison of the variants.
 
 ## 5. Delivery
 
-Provide supported clickable links to the assets that actually exist and a compact table with:
+Lead the chat response with **Recommended A/B/C test**. Show each ranked ID and complete YouTube title directly above its own inline thumbnail, in medal order. Follow with **Reserve candidates** in the same title-over-image format. Preserve spelling, punctuation and ø from the brief. Use each verified full JPG path. A table, contact sheet or filename alone cannot replace these pairs. Show each candidate once. Finish with a short rationale and folder link.
+
+For frame-based runs follow [Thumbnail Pipeline](Thumbnail_Pipeline.md). Keep these supporting details in the linked project brief:
 
 - Concept ID and exact paired title.
 - Visual idea and audience hypothesis.

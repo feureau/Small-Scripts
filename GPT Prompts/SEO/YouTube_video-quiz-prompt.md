@@ -1,3 +1,5 @@
+> **Governing Skill:** [video-seo-packaging](../skills/SEO/video-seo-packaging/SKILL.md)
+
 Video or series: [Title, or infer it from the attachments]
 
 Tone: Start with straightforward fan trivia and get progressively more unhinged. Match the narrator’s voice.

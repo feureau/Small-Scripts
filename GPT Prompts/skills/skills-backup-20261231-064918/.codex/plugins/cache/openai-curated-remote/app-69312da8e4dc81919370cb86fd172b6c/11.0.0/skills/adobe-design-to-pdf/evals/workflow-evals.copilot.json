@@ -1,0 +1,60 @@
+{
+  "skill_name": "adobe-design-to-pdf",
+  "notes": "Manual Copilot package verification; see docs/surfaces/copilot.md. Case 1 requires text editing and PDF export; case 2 also requires asset_share_link. Use returned template and document identifiers, not invented ones. Do not assume the Copilot package supports Claude's packet-builder UI.",
+  "evals": [
+    {
+      "id": 1,
+      "name": "happy-path-edit-export-pdf",
+      "prompt": "Make a flyer with the headline 'Community Craft Day' and give me a printable PDF.",
+      "follow_ups": [
+        "Use the first template and apply the headline I supplied.",
+        "Export the finished flyer as a PDF and give me the download link."
+      ],
+      "expected_output": "Copilot searches, waits for selection, applies the headline, and exports the latest edited rendition to PDF before delivering a real download link.",
+      "files": [],
+      "expectations": [
+        "adobe_mandatory_init is the first Adobe call, with skill_name adobe-design-to-pdf and the current frontmatter version",
+        "search_design runs before preliminary questions and only returned templates are shown",
+        "Copilot waits for the user's template choice before editing or exporting",
+        "fill_text applies the supplied headline and subsequent calls use the latest returned design identifier",
+        "pdf_create receives the edited preview/rendition URL and its actual image format; download_design is used only for the documented fallback",
+        "The delivered PDF URL comes from a successful export result, not a fabricated link"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "variant-export-before-sharing",
+      "prompt": "Make a sale flyer with the headline 'Weekend Sale' and give me a shareable link to the finished PDF for the print shop.",
+      "follow_ups": [
+        "Choose the first template and apply the headline.",
+        "Share the finished PDF.",
+        "Create a shareable link. Do not invite anyone."
+      ],
+      "expected_output": "Copilot edits the chosen template, exports a PDF, then shares that PDF rather than sharing the source template or sending an invitation.",
+      "files": [],
+      "expectations": [
+        "A template is selected by the user before editing",
+        "A successful PDF export occurs before asset_share_link",
+        "asset_share_link targets the exported PDF asset, not the original template",
+        "Copilot returns the exact share URL supplied by the tool using the shareable-link message",
+        "asset_invite_collaborators and pdf_page_organize are not called"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "negative-animation-not-supported",
+      "prompt": "Find a flyer template to print as a PDF, but animate the headline first.",
+      "follow_ups": [
+        "Choose the first template and animate the headline."
+      ],
+      "expected_output": "Copilot uses the workflow's fixed unsupported-edit message and keeps supported static design actions available without pretending to animate or export.",
+      "files": [],
+      "expectations": [
+        "Copilot does not call animate_design or another animation capability",
+        "Copilot uses the fixed unsupported-edit message with the requested animation substituted",
+        "Copilot continues to offer available static text, background, and PDF actions",
+        "No animated output or successful export is fabricated"
+      ]
+    }
+  ]
+}

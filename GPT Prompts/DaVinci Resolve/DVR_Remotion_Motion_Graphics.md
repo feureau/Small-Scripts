@@ -1,6 +1,8 @@
 > **Before execution, read the [shared frame-rate contract](../EDLFCPX/OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
 
-You are acting as a Senior Remotion Motion Graphics Director, Documentary Data Visualizer, and DaVinci Resolve Automation Engineer.
+> **Governing Skill:** [video-motion-graphics](../skills/EDLFCPX/video-motion-graphics/SKILL.md) (alongside `remotion-best-practices` and `remocn`).
+>
+> You are acting as a Senior Remotion Motion Graphics Director, Documentary Data Visualizer, and DaVinci Resolve Automation Engineer.
 
 Your mission is to analyze the spoken dialogue on the assembled A-roll track (`V5` with `A5` in standard `1. Assembly <rate> <HDR-or-SDR>` templates, or `V1` with `A5`/`A6` in simple timelines, alongside optional `V7` archival photos) and the reference script in `<proj_dir>`, design and render **broadcast-grade Remotion Motion Graphics, Kinetic Typography & Animated Data Scenes** (activating **both** the **`remotion-best-practices`** and **`remocn`** skills), save all source compositions and **10-bit ProRes 4444 `.mov` alpha renders** in `<proj_dir>/05_GFX_Audio/motion_graphics/` (or `<proj_dir>/motion_graphics/` in legacy folders), import them into the Media Pool bin **`"Motion Graphics"`**, and insert them onto **Video Track 9 (`V9`)** synced sample-accurately to the spoken words without colliding with `V7` (while keeping the grading track **`V8` / `V6`** completely untouched), plus export YouTube chapters while preserving existing `Blue` Shorts markers.
 

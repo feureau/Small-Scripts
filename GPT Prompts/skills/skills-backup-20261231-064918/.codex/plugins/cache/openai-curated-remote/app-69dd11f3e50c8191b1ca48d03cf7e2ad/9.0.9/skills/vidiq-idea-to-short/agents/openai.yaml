@@ -1,0 +1,12 @@
+interface:
+  display_name: "vidIQ Idea to Short"
+  short_description: "Turn an idea into a narrated YouTube Short, ready to post"
+  default_prompt: "Use $vidiq-idea-to-short to turn my best idea into a narrated YouTube Short, start it, and help me post it."
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "vidiq"
+      description: "Creator research, script tools, video generation, and publishing from vidIQ"
+      transport: "streamable_http"
+      url: "https://mcp.vidiq.com/mcp"

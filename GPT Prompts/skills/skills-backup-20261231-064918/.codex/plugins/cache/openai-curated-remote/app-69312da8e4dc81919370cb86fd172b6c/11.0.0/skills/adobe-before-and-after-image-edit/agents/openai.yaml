@@ -1,0 +1,5 @@
+interface:
+  display_name: "Before and after image edit"
+  short_description: "Compare original and edited photos side by side."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

@@ -8,20 +8,23 @@ import sys
 from typing import Any
 
 from speech_edit_engine.timing import record_rate
-from speech_edit_engine.align import run_align
+from speech_edit_engine.align import rank_script_candidates, run_align
 from speech_edit_engine.audit import run_audit
 from speech_edit_engine import broll as broll_mod
+from speech_edit_engine.captions import check_rendered_captions
 from speech_edit_engine.export import export_all
 from speech_edit_engine.extract import extract_from_manifest
+from speech_edit_engine.gate import gate_project
 from speech_edit_engine.probe import probe_inputs
 from speech_edit_engine.reconstruct import reconstruct_dialogue
+from speech_edit_engine.ripple import bind_cues_to_words, inspect_gfx_gaps, ripple_cues
 from speech_edit_engine.schemas import read_json
 from speech_edit_engine.revise import rewrite_cutlist
 from speech_edit_engine.scenes import detect_video_scenes
 from speech_edit_engine.verify import verify_export
 from speech_edit_engine.seams import refine_seams
 from speech_edit_engine.smoke_test import run_smoke_test
-from speech_edit_engine.takes import apply_decisions, propose_takes
+from speech_edit_engine.takes import apply_decisions, propose_takes, scan_repeated_ngrams, scan_wide_repeated_ngrams
 from speech_edit_engine.transcribe import transcribe_sources
 
 
@@ -46,7 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_probe = sub.add_parser("probe", help="Probe media files, PTS offsets, and OBS audio channels")
     p_probe.add_argument("--inputs", nargs="+", required=True, help="Media files or directories")
     p_probe.add_argument("--out", required=True, help="Output probe_manifest.json path")
-    p_probe.add_argument("--astats-sec", type=int, default=60, help="Seconds to sample for astats")
+    p_probe.add_argument("--astats-sec", type=int, default=20, help="Seconds to sample for astats (default 20)")
+    p_probe.add_argument("--workers", type=int, default=4, help="Parallel audio-stream probe workers (default 4)")
     p_probe.add_argument("--no-levels", action="store_true", help="Skip ffmpeg astats level measurement")
 
     # 3. extract
@@ -207,20 +211,87 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--frames", type=int)
 
     # 22. assemble-resolve
-    p_ar = sub.add_parser("assemble-resolve", help="Assemble cutlist (+ optional minimal B-roll) in DaVinci Resolve")
+    p_ar = sub.add_parser("assemble-resolve", help="Assemble cutlist (+ optional minimal B-roll / checkerboard / V9 gfx) in DaVinci Resolve")
     p_ar.add_argument("--project-dir", required=True, help="Project root directory")
     p_ar.add_argument("--cutlist", required=True, help="Final cutlist JSON path")
-    p_ar.add_argument("--broll-plan", help="Optional minimal B-roll plan JSON path")
+    p_ar.add_argument("--broll-plan", help="Optional minimal B-roll plan JSON path (V6/A3)")
+    p_ar.add_argument("--checkerboard-plan", help="Optional 100%% checkerboard V1/A1 + V2/A2 B-roll plan JSON path")
+    p_ar.add_argument("--gfx-manifest", help="Optional V9 motion graphics manifest JSON path")
     p_ar.add_argument("--drt", help="Optional override .drt template path")
     p_ar.add_argument("--sdr", action="store_true", help="Use SDR template instead of default HDR")
     p_ar.add_argument("--obs-channel", type=int, default=11, help="1-based OBS narration channel (default 11)")
-    p_ar.add_argument("--broll-gain-db", type=float, default=-96.0, help="B-roll A3 clip gain in dB (default -96.0)")
+    p_ar.add_argument("--broll-gain-db", type=float, default=0.0, help="B-roll A3 clip gain in dB (default 0.0)")
+
+    # 22b. assemble-from-otio
+    p_ao = sub.add_parser("assemble-from-otio", help="Import studio DRT template, rename Assembly->project, and place OTIO tracks")
+    p_ao.add_argument("--project-dir", required=True, help="Project root directory")
+    p_ao.add_argument("--otio", required=True, help="Master OTIO path")
+    p_ao.add_argument("--drt", help="Optional override .drt template path")
+    p_ao.add_argument("--sdr", action="store_true", help="Use SDR template instead of default HDR")
+    p_ao.add_argument("--obs-channel", type=int, default=11, help="1-based OBS narration channel (default 11)")
+    p_ao.add_argument("--broll-gain-db", type=float, default=0.0, help="B-roll A3 clip gain in dB (default 0.0)")
+    p_ao.add_argument("--video-only-broll", action="store_true", help="Omit linked B-roll audio (opt-in only)")
+    p_ao.add_argument("--checkerboard", action="store_true", default=None, help="Force alternating V1/A1 & V2/A2 (auto-enabled for gapless 100%% B-roll)")
 
     # 23. check-repeats
-    p_cr = sub.add_parser("check-repeats", help="Scan edited_words.json for nearby repeated n-grams (mixed-take tails/stumbles)")
+    p_cr = sub.add_parser("check-repeats", help="Scan edited_words.json for both local 3-gram stumbles and whole-video 6-gram repeats")
     p_cr.add_argument("--edited-words", required=True, help="edited_words.json path")
-    p_cr.add_argument("--n", type=int, default=3, help="N-gram length (default 3)")
-    p_cr.add_argument("--max-word-dist", type=int, default=20, help="Max word distance between repeats (default 20)")
+    p_cr.add_argument("--n", type=int, default=3, help="Local n-gram length (default 3)")
+    p_cr.add_argument("--max-word-dist", type=int, default=20, help="Max word distance for local repeats (default 20)")
+    p_cr.add_argument("--wide-n", type=int, default=6, help="Whole-timeline n-gram length (default 6; 0 to disable)")
+
+    # 24. rank-scripts
+    p_rks = sub.add_parser("rank-scripts", help="Rank 01_Docs/*.txt teleprompter scripts against speech_evidence.json")
+    p_rks.add_argument("--evidence", required=True, help="speech_evidence.json or edited_words.json path")
+    p_rks.add_argument("--docs-dir", required=True, help="Directory containing candidate *.txt scripts")
+
+    # 25. check-captions
+    p_cc = sub.add_parser("check-captions", help="Diff a rendered .srt against edited_words.json to catch dropped clauses")
+    p_cc.add_argument("--rendered-srt", required=True, help="Rendered deliverable .srt path")
+    p_cc.add_argument("--edited-words", required=True, help="edited_words.json path")
+    p_cc.add_argument("--media", help="Optional rendered video/audio path for volumedetect across gaps")
+    p_cc.add_argument("--gap-check-sec", type=float, default=2.5, help="Minimum SRT gap to inspect (default 2.5s)")
+
+    # 26. bind-cues / ripple-cues / inspect-gfx-gaps
+    p_bc = sub.add_parser("bind-cues", help="Anchor cues_manifest.json cues to nearest word_id in edited_words.json")
+    p_bc.add_argument("--manifest", required=True, help="cues_manifest.json path")
+    p_bc.add_argument("--edited-words", required=True, help="edited_words.json path")
+    p_bc.add_argument("--out", help="Optional output manifest path (default: overwrite input)")
+
+    p_rc = sub.add_parser("ripple-cues", help="Remap word-anchored cues onto revised edited_words.json without re-rendering")
+    p_rc.add_argument("--manifest", required=True, help="cues_manifest.json path")
+    p_rc.add_argument("--edited-words", required=True, help="Revised edited_words.json path")
+    p_rc.add_argument("--out", help="Optional output manifest path (default: overwrite input)")
+    p_rc.add_argument("--drop-orphaned", action="store_true", help="Drop cues whose anchor word was removed")
+
+    p_ig = sub.add_parser("inspect-gfx-gaps", help="Report uncovered V9 stretches with spoken narration for LLM gap appraisal")
+    p_ig.add_argument("--manifest", required=True, help="cues_manifest.json path")
+    p_ig.add_argument("--edited-words", required=True, help="edited_words.json path")
+    p_ig.add_argument("--min-stretch-sec", type=float, default=3.0, help="Minimum uncovered stretch to list (default 3.0s)")
+
+    # 27. place-gfx / audit-resolve / gate-project
+    p_pg = sub.add_parser("place-gfx", help="Purge bin cache, import .movs, set Straight alpha, place on V9, and save Resolve project")
+    p_pg.add_argument("--project-name", required=True, help="DaVinci Resolve project name")
+    p_pg.add_argument("--manifest", required=True, help="cues_manifest.json path")
+    p_pg.add_argument("--track", type=int, default=9, help="Target video track (default 9)")
+    p_pg.add_argument("--bin-name", default="Motion Graphics", help="Media Pool bin name")
+
+    p_audr = sub.add_parser("audit-resolve", help="Read-only Resolve audit across all tracks (overhangs, V5/A5 sync, V9 alpha/overlaps)")
+    p_audr.add_argument("--project-name", required=True, help="DaVinci Resolve project name")
+    p_audr.add_argument("--cutlist", help="Optional canonical cutlist JSON path")
+    p_audr.add_argument("--manifest", help="Optional cues_manifest.json path")
+    p_audr.add_argument("--gfx-track", type=int, default=9, help="Graphics track index (default 9)")
+
+    p_gp = sub.add_parser("gate-project", help="Run stage gate checks ('v5' before visuals, 'full' before delivery)")
+    p_gp.add_argument("--project-dir", required=True, help="Project root directory")
+    p_gp.add_argument("--stage", choices=["v5", "full"], default="v5", help="Gate stage (default v5)")
+    p_gp.add_argument("--cutlist", help="Optional explicit cutlist path")
+    p_gp.add_argument("--manifest", help="Optional explicit cues_manifest.json path")
+
+    p_csd = sub.add_parser("check-script-diff", help="Diff edited_words.json against script and check rejected-word bleed")
+    p_csd.add_argument("--edited-words", required=True, help="edited_words.json path")
+    p_csd.add_argument("--script", required=True, help="Chosen teleprompter/manuscript .txt path")
+    p_csd.add_argument("--cutlist", help="Optional canonical *_cutlist.json path for bleed overlap scan")
     return parser
 
 
@@ -250,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
             out_path=args.out,
             astats_sec=args.astats_sec,
             measure_levels=not args.no_levels,
+            workers=args.workers,
         )
         _print_json({"file_count": res["file_count"], "out": args.out})
     elif args.command == "extract":
@@ -450,23 +522,111 @@ def main(argv: list[str] | None = None) -> int:
             args.project_dir,
             args.cutlist,
             broll_plan_path=args.broll_plan,
+            checkerboard_plan_path=args.checkerboard_plan,
+            gfx_manifest_path=args.gfx_manifest,
             drt_path=args.drt,
             hdr=not args.sdr,
             obs_channel=args.obs_channel,
             broll_gain_db=args.broll_gain_db,
         )
         _print_json(res)
+    elif args.command == "assemble-from-otio":
+        from speech_edit_engine.resolve_assembly import assemble_from_otio
+        res = assemble_from_otio(
+            args.project_dir,
+            args.otio,
+            drt_path=args.drt,
+            hdr=not args.sdr,
+            obs_channel=args.obs_channel,
+            broll_gain_db=args.broll_gain_db,
+            video_only_broll=args.video_only_broll,
+            checkerboard=args.checkerboard,
+        )
+        _print_json(res)
     elif args.command == "check-repeats":
-        from speech_edit_engine.takes import scan_repeated_ngrams
         ew = read_json(args.edited_words)
-        hits = scan_repeated_ngrams(
+        fps = float(record_rate(ew)) if ew.get("record_fps") else 60.0
+        local_hits = scan_repeated_ngrams(
             ew.get("words", []),
             n=args.n,
             max_word_dist=args.max_word_dist,
-            record_fps=float(record_rate(ew)),
+            record_fps=fps,
         )
-        _print_json({"repeat_count": len(hits), "hits": hits})
-        if hits:
+        wide_hits = (
+            scan_wide_repeated_ngrams(ew.get("words", []), n=args.wide_n, record_fps=fps)
+            if args.wide_n > 0
+            else []
+        )
+        _print_json({
+            "repeat_count": len(local_hits),
+            "wide_repeat_count": len(wide_hits),
+            "hits": local_hits,
+            "wide_hits": wide_hits,
+        })
+        if local_hits or wide_hits:
+            return 2
+    elif args.command == "rank-scripts":
+        from pathlib import Path
+        ev = read_json(args.evidence)
+        cands = sorted(Path(args.docs_dir).glob("*.txt"))
+        ranked = rank_script_candidates(ev.get("words", []), cands)
+        _print_json({"candidate_count": len(ranked), "ranked": ranked})
+    elif args.command == "check-captions":
+        res = check_rendered_captions(
+            args.rendered_srt,
+            args.edited_words,
+            media_path=args.media,
+            gap_check_sec=args.gap_check_sec,
+        )
+        _print_json(res)
+        if not res["ok"]:
+            return 2
+    elif args.command == "bind-cues":
+        _print_json(bind_cues_to_words(args.manifest, args.edited_words, out_path=args.out))
+    elif args.command == "ripple-cues":
+        res = ripple_cues(args.manifest, args.edited_words, out_path=args.out, drop_orphaned=args.drop_orphaned)
+        _print_json(res)
+        if res["overlaps"]:
+            return 2
+    elif args.command == "inspect-gfx-gaps":
+        _print_json(inspect_gfx_gaps(args.manifest, args.edited_words, min_stretch_sec=args.min_stretch_sec))
+    elif args.command == "place-gfx":
+        from speech_edit_engine.resolve_assembly import place_gfx_in_resolve
+        res = place_gfx_in_resolve(args.project_name, args.manifest, track_index=args.track, bin_name=args.bin_name)
+        _print_json(res)
+        if not res["ok"]:
+            return 2
+    elif args.command == "audit-resolve":
+        from speech_edit_engine.resolve_assembly import audit_resolve_project
+        res = audit_resolve_project(
+            args.project_name,
+            cutlist_path=args.cutlist,
+            gfx_manifest_path=args.manifest,
+            gfx_track=args.gfx_track,
+        )
+        _print_json(res)
+        if not res["ok"]:
+            return 2
+    elif args.command == "gate-project":
+        res = gate_project(
+            args.project_dir,
+            stage=args.stage,
+            cutlist_path=args.cutlist,
+            gfx_manifest_path=args.manifest,
+        )
+        _print_json(res)
+        if not res["ok"]:
+            return 2
+    elif args.command == "check-script-diff":
+        from speech_edit_engine.takes import check_rejected_word_bleed, diff_words_against_script
+        ew = read_json(args.edited_words)
+        fps = float(record_rate(ew)) if ew.get("record_fps") else 60.0
+        res = diff_words_against_script(ew.get("words", []), args.script, record_fps=fps)
+        if args.cutlist:
+            bleed = check_rejected_word_bleed(read_json(args.cutlist))
+            res.update(bleed)
+        _print_json(res)
+        if res.get("dropped_script_spans") or res.get("bleed_overlaps"):
             return 2
     return 0
 

@@ -1,6 +1,10 @@
 # Environment & Canonical Engine Reference
 
-**Last Updated:** 2026-12-21
+> **Governing Skills:** [video-essay-pipeline](../skills/EDLFCPX/video-essay-pipeline/SKILL.md) and [video-speech-edit](../skills/EDLFCPX/video-speech-edit/SKILL.md)
+>
+> **Master Pipeline Router:** Read [PIPELINE.md](PIPELINE.md) first for the skill-first workflow (`rank-scripts` → `V5` lock `gate-project --stage v5` → `V9` + B-roll → `assemble-resolve` / `audit-resolve` → `gate-project --stage full`).
+
+**Last Updated:** 2026-12-26
 
 ## Universal 5-Line Preflight (Run First on Any LLM / Harness)
 
@@ -46,8 +50,11 @@ Every project run **MUST** keep all temporary/scratch files, plus copies of the 
 2. **OBS Multi-Track Mapping:** `OBS Track N == ffmpeg stream index N` (no off-by-one). For 6-track OBS MKVs, Track 6 is stream 6 (quiet raw mic, `-36..-42 dB` RMS, time-aligned at 0 ms); always peak-normalise in memory before ASR.
 3. **Parakeet TDT v3 Default & Repeat Gate:** `speech-edit transcribe` defaults to **Parakeet TDT v3 (`nvidia/parakeet-tdt-0.6b-v3`, FP32, RMS-isolated `<= 10.0s` chunks)**; Faster-Whisper (`deepdml/faster-whisper-large-v3-turbo-ct2`) remains available via `--model` for cross-checks/overrides. Trim mixed takes via `trim_take_id` + `trim_after_word_id`/`trim_before_word_id` in `decisions.json`, and run `speech-edit check-repeats --edited-words 03_Transcripts/edited_words.json` before Resolve assembly so zero unaddressed tail overlaps or stumbles ship.
 4. **Pause Trimming:** Never rely solely on unbroken 5 ms RMS valleys to detect dead air — breaths and mic clicks break long pauses into sub-threshold fragments. Cross-check ASR word gaps against RMS energy.
-5. **Direct HDR Resolve Assembly (`assemble-resolve`):** Default to **`1. Assembly <rate> HDR.drt`** unless SDR is explicitly requested, pass **exclusive `endFrame = int(src_out)`** (never `src_out - 1`), and verify `0` gaps on `V5`/`A5` and `0` unintended `< 10f` gaps on `V6` via `speech-edit assemble-resolve`.
-6. **Sentence-Level, Subtitle-Verified B-Roll:** Spot `2.0s–11.0s` sentence/clause beats (split into `<= 3.4s` micro-clips) anchored via `search_library_subtitles(...)` and `allocate_non_overlapping_window(..., min_gap_s=2.6, step_s=2.8)` — never blind window stepping or whole-paragraph "islands and gaps." Validate with `check_broll_repetitions` + `gate_broll_export(..., copyright_safe=True, check_media_exists=True, max_camera_stretch_s=25.0)` and visually inspect contact sheets.
+5. **Direct HDR Resolve Assembly (`assemble-resolve` / `assemble-from-otio`):** Always import **`1. Assembly <rate> HDR.drt`** (never `CreateEmptyTimeline()`), rename `"Assembly"` → `<Project Folder Name>` (auto-suffixing collisions with `(prev)`), use hyphenated **`-top.mkv`** / **`-vertbot.mkv`** / **`-top-en.srt`** / **`-top-zh.srt`** / **`-top-shorts-3min.edl`** suffixes on dual horizontal/vertical renders and companion files (matches `Vertical Hybrid Duo Seam Hardsub HD - Chapter Split - {HDR|SDR}` in `vid.py.preset.json`: `duo_top_suffix: "-top"`, `duo_bot_suffix: "-vertbot"`, `suffix_filter: "-en"`, `edl_suffix_filter: "-shorts,-shorts-3min"`), preserve `V7`/`V8` HDR adjustment clips and Fairlight routing, map presenter camera audio to **Mono Track 6 ch 11 on `A5` only** (`SetAudioMapping` so `A6`–`A10` stay clean), keep linked B-roll audio at **`0.0 dB`** with native channels (**`V1/A1` & `V2/A2` checkerboard** for 100% full coverage, auto-detected by `assemble-from-otio`; **`V6/A3`** for partial inserts), pass **exclusive `endFrame = int(src_out)`**, and verify `0` gaps.
+6. **Parallel Stage 0 Probe (`--workers 4 --astats-sec 20`):** `speech-edit probe` probes audio streams concurrently with per-file progress logging to avoid multi-minute silent hangs on multi-track OBS recordings.
+7. **LLM-Curated, Chronological B-Roll (NO Auto-Fill / NO Round-Robin):** Break narration into spoken beats, inspect dense scene contact sheets (`2.0s–3.5s` step), hand-pick exact chronological shots with a 1-line `reason` per clip, pin each narrative section to its exact spoken boundary (`0.25s` = `6f @ 24p = 15f @ 60p` exact multiples), and visually inspect a sequential QA sheet of the placed clips before assembling in Resolve. Never cycle round-robin across episodes mid-thought or step timestamps mathematically.
+8. **Dual Graphics Paths & Vector Icons:** Use Remotion/Remocn (`remocn-studio-template`) for stat/portrait overlays, or fast Python/PIL/FFmpeg 60 fps ProRes (`ProRes 422 HQ` FULL / `ProRes 4444` OVL) for editorial typography cards. Always draw checkmarks/icons as vector shapes (never rely on Segoe UI glyph coverage for symbols like `✓`), and inspect a rendered contact sheet before assembling in Resolve.
+9. **Resolve Marker EDL Format (`-shorts-3min.edl`):** `vid.py` parses chapter markers with `markerinjector.parse_edl()`. Always emit `00:00:00:00`-based 1-frame CMX 3600 events followed by ` |C:ResolveColorBlue |M:<Name> |D:1` marker lines, with every consecutive segment `< 3:00` (`180s`). Verify with `markerinjector.parse_edl()` before handoff.
 
 ## Windows / PowerShell & Cross-Harness Gotchas
 

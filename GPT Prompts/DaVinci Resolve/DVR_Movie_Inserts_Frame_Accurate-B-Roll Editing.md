@@ -1,6 +1,8 @@
 > **Before execution, read the [shared frame-rate contract](../EDLFCPX/OTIO_Frame_Rate_Contract.md).** It overrides fixed rates, template names, TC offsets, equal-span assumptions and frame-based durations below. New edits inherit both timeline R and delivery D independently from the primary A-roll unless explicitly overridden. Probe S per source. Treat legacy creative frame values as 24 fps reference units. Verify actual grading tracks before placement.
 
-Populate my DaVinci Resolve project/timeline with frame-accurate checkerboard B-roll (`V1`/`V2` <-> `A1`/`A2`) from `03_Transcripts/<stem>_broll_plan.json` (or `@[path/to/spotting_sheet.md]`) by executing the canonical Resolve automation prompt:
+> **Governing Skills:** [video-broll-curation](../skills/EDLFCPX/video-broll-curation/SKILL.md) and [davinci-resolve-assembly](../skills/EDLFCPX/davinci-resolve-assembly/SKILL.md)
+>
+> Populate my DaVinci Resolve project/timeline with frame-accurate checkerboard B-roll (`V1`/`V2` <-> `A1`/`A2`) from `03_Transcripts/<stem>_broll_plan.json` (or `@[path/to/spotting_sheet.md]`) by executing the canonical Resolve automation prompt:
 
 - **`DaVinci Resolve/DVR_Timeline_Assembly_From_Plan.md` — Mode 1 (Full `100%` Checkerboard B-Roll)**
 

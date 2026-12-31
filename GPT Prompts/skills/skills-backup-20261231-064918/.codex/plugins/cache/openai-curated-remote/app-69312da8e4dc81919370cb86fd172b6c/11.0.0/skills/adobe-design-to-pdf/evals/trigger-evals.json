@@ -1,0 +1,77 @@
+{
+  "skill_name": "adobe-design-to-pdf",
+  "pass_threshold": 0.7,
+  "evals": [
+    {
+      "id": 1,
+      "query": "make a promotional flyer for my food truck and give me a PDF I can print",
+      "should_trigger": true
+    },
+    {
+      "id": 2,
+      "query": "turn my finished flyer into a printable PDF for the print shop",
+      "should_trigger": true
+    },
+    {
+      "id": 3,
+      "query": "whip up a coupon insert for my pizza place and get me a PDF for printing",
+      "should_trigger": true
+    },
+    {
+      "id": 4,
+      "query": "I need a mailer for our grand opening — I'll be printing a few hundred copies",
+      "should_trigger": true
+    },
+    {
+      "id": 5,
+      "query": "combine my event flyer and the agenda into one PDF packet",
+      "should_trigger": true,
+      "collision_detection": {
+        "competing_skills": ["adobe-design-from-template"]
+      }
+    },
+    {
+      "id": 6,
+      "query": "I just finished my poster — bundle it with last month's newsletter into one PDF",
+      "should_trigger": true,
+      "collision_detection": {
+        "competing_skills": ["adobe-design-from-template"]
+      }
+    },
+    {
+      "id": 7,
+      "query": "share my finished flyer as a link my PTA can open",
+      "should_trigger": true
+    },
+    {
+      "id": 8,
+      "query": "invite my colleague Jamie to review my design so they can leave feedback",
+      "should_trigger": true
+    },
+    {
+      "id": 9,
+      "query": "create a business card for my freelance design studio",
+      "should_trigger": false
+    },
+    {
+      "id": 10,
+      "query": "design an Instagram story graphic for our sale — it's just for social, nothing gets printed",
+      "should_trigger": false
+    },
+    {
+      "id": 11,
+      "query": "summarize the key points from this flyer PDF I'm attaching",
+      "should_trigger": false
+    },
+    {
+      "id": 12,
+      "query": "I already have a finished flyer PDF — rotate two of its pages, then OCR it before I send it to print",
+      "should_trigger": false
+    },
+    {
+      "id": 13,
+      "query": "resize this flyer image to 1080x1080 so it fits an Instagram post",
+      "should_trigger": false
+    }
+  ]
+}

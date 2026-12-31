@@ -1,5 +1,7 @@
 # Method A — Expressive typography
 
+> **Governing Skill:** Load [youtube-thumbnail-director](../skills/Thumbnail/youtube-thumbnail-director/SKILL.md) alongside [the shared contract](../SEO/YouTube_Packaging_Common.md).
+
 For standalone use, read [the shared contract](../SEO/YouTube_Packaging_Common.md) and the [Shorts](SEO_Thumbnail_Short.md) or [long-form](SEO_Thumbnail_Long.md) workflow. Apply their production and QA steps once. Discussion alone never starts generation.
 
 1. **Find the hook.** Read the paired title and the exact transcript passage. Identify the contradiction, decision or question that this cut pays off. Write a short display phrase, normally 2–4 words, in the video's language. Respect approved copy. Check quoted dialogue word for word.

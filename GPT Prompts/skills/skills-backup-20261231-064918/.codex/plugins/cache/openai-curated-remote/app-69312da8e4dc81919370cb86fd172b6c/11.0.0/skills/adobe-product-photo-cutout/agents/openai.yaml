@@ -1,0 +1,5 @@
+interface:
+  display_name: "Product photo cutout"
+  short_description: "Remove backgrounds and prepare product photos for catalogs."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

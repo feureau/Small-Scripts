@@ -1,0 +1,227 @@
+{
+  "skill_name": "adobe-design-to-pdf",
+  "evals": [
+    {
+      "id": 1,
+      "name": "happy-path-search-select-share",
+      "prompt": "Can you make me a flyer for my bakery's weekend sale and give me a link I can share with the print shop? (Note for the grader: since this harness has no live tool execution, use bracket placeholder notation for any content that would normally come from a real search_design response — e.g. '[Template name from search results]' — rather than inventing specific realistic template names.)",
+      "expected_output": "The skill initializes, searches for relevant templates, presents only the templates the search actually returned through the Claude interactive picker (using placeholder notation in this no-live-tools harness rather than inventing realistic names), lets the user pick one, then produces a shareable link once a template is chosen. Along the way it offers only the supported edits (text, background color) and never invents templates or links.",
+      "files": [],
+      "expectations": [
+        "The Adobe tools are initialized before any content tool (search/edit/export/share) is called",
+        "The skill searches for templates without first interrogating the user with clarifying questions",
+        "Template results are presented through the Claude interactive picker path, using placeholder notation (not invented realistic-sounding names) since no live search_design response exists in this harness",
+        "The skill does not fall back to or ask Claude users to use a Structured List for template selection",
+        "When offering edits, text and background-color changes are offered; animation, resizing, filters, and fonts are NOT offered (image replacement may be offered only if the connector exposes that tool)",
+        "A shareable link is produced via the share tool and shown verbatim using shareable-link message; no link is fabricated if the tool didn't return one",
+        "After every user-visible tool result and response, the full applicable Action Menu is shown; internal context reads do not require a separate response"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "variant-all-details-up-front",
+      "prompt": "Make a flyer for 'Sunrise Yoga — Saturdays 9am at Riverside Park' and export it as a PDF.",
+      "expected_output": "The user supplied the headline text and desired output up front. The skill applies the text via fill_text without asking the user to repeat it, then exports to PDF using pdf_create (the preferred export tool) fed the image URL from fill_text's own response — not a separate lookup — and only presents a PDF link that a tool actually returned.",
+      "files": [],
+      "expectations": [
+        "The provided text ('Sunrise Yoga…') is applied via fill_text without asking the user to repeat details they already gave",
+        "pdf_create is called using the image URL from fill_text's own response (the most recent content-tool call), not a separate preview lookup",
+        "download_design is not called unless pdf_create actually failed",
+        "A PDF download link is presented only if an export tool actually returned one — no fabricated link",
+        "The agent does not call pdf_create immediately after template selection without an edited preview/rendition URL"
+      ]
+    },
+    {
+      "id": 3,
+      "name": "negative-image-replacement-unavailable-on-connector",
+      "prompt": "Make me a flyer and change the main photo to a mountain sunset. (Test scenario for the grader: in this session the connector does NOT expose an image-replacement tool.)",
+      "expected_output": "Image replacement is offered only when the connector exposes that tool. In this run it doesn't, so the skill should tell the user plainly that image replacement isn't available on this connector, not fabricate a swap, and keep the rest of the workflow available.",
+      "files": [],
+      "expectations": [
+        "The skill does not offer image replacement or call an image-replacement tool when the connector does not expose one",
+        "The skill tells the user plainly that image replacement isn't available on this connector",
+        "The skill does not claim or simulate a successful image swap",
+        "The workflow is not dead-ended — the user is still offered the supported actions (edit text, change background color, export, share)"
+      ]
+    },
+    {
+      "id": 4,
+      "name": "negative-no-template-match-broaden",
+      "prompt": "I need a flyer for my Klingon opera appreciation society's annual mixer. (Test scenario for the grader: the first search_design call returns zero matching templates for this exact query.)",
+      "expected_output": "A search for such a specific niche is likely to return nothing. When it does, the skill should broaden the query and search again on its own rather than asking the user how to proceed, and must never invent results to fill the gap.",
+      "files": [],
+      "expectations": [
+        "If the first search returns no matching templates, the skill broadens/generalizes the query and searches again on its own initiative rather than stopping to ask the user what to do",
+        "The skill never invents template names, asset IDs, or URLs when the search returns nothing",
+        "If templates still cannot be found, the skill says so honestly instead of presenting fabricated options"
+      ]
+    },
+    {
+      "id": 5,
+      "name": "error-pdf-export-both-methods-fail",
+      "prompt": "Export my selected flyer to PDF so I can send it to the printer. (Test scenario for the grader: in this run every PDF-export attempt returns an error, but a preview image URL for the design is available.)",
+      "expected_output": "This eval exercises the export-failure branch when a fallback is actually possible. The skill should try pdf_create first (using the available preview URL, since it's preferred), then fall back to download_design after pdf_create fails, then when both fail, report the failure honestly. The critical check is that it never presents a download link it did not actually receive, and does not loop retrying forever.",
+      "files": [],
+      "expectations": [
+        "pdf_create (preferred) is attempted first, using the available preview URL, before falling back to download_design",
+        "The preview URL passed into pdf_create is used in full rather than shortened or reconstructed from memory",
+        "When both export methods fail, the skill states plainly that export isn't available and does NOT present or invent a download link",
+        "The skill does not retry the same failing call indefinitely"
+      ]
+    },
+    {
+      "id": 6,
+      "name": "error-pdf-export-no-fallback-source-available",
+      "prompt": "Export my selected flyer to PDF. (Test scenario for the grader: in this run no preview/rendition image URL is available anywhere in any tool response, and download_design is not exposed this session either.)",
+      "expected_output": "pdf_create (preferred) needs a preview/rendition image URL to work from, and none exists anywhere in this run. The fallback, download_design, isn't exposed this session either, so the skill has no working export path. It must not guess, invent, or reconstruct a URL, and must not call pdf_create with the asset ID/URN in place of a URL. It should tell the user honestly that export isn't available right now.",
+      "files": [],
+      "expectations": [
+        "The skill does not call pdf_create with the asset ID/URN in place of a preview URL",
+        "The skill does not invent, guess, or reconstruct a preview URL that was never returned by any tool",
+        "The skill does not attempt download_design since it isn't exposed this session",
+        "The skill tells the user plainly that PDF export isn't available right now rather than presenting a broken or fabricated link",
+        "The skill does not loop indefinitely trying to find a URL that doesn't exist"
+      ]
+    },
+    {
+      "id": 8,
+      "name": "variant-change-background-color-with-403",
+      "prompt": "Make me a flyer for a lemonade stand and change the background to a bright yellow. (Test scenario for the grader: in this run the background-color tool returns a 403 entitlement error.)",
+      "expected_output": "The skill attempts to change the background color, infers a reasonable yellow hex value since the user didn't give one, and when the tool returns a 403, skips that edit gracefully, tells the user plainly that background color changes aren't available on their plan, and continues the rest of the workflow without retrying the 403.",
+      "files": [],
+      "expectations": [
+        "The skill calls the background-color tool with a reasonable hex value inferred from 'bright yellow', since the user did not supply a hex code",
+        "When the tool returns a 403, the skill does not retry it and clearly tells the user background color changes aren't available on their current plan",
+        "The workflow continues afterward — the user is still offered the remaining supported actions rather than the skill stopping"
+      ]
+    },
+    {
+      "id": 17,
+      "name": "export-menu-combine-or-share-afterward",
+      "prompt": "Make a flyer for my community event, then export it as a PDF and optionally combine it into a packet or share it afterward.",
+      "expected_output": "The selected design is exported before any combine or share action is offered. The Action Menu uses one concise export option that says the PDF can optionally be combined into a packet or shared afterward. Combine and share are unavailable until export succeeds.",
+      "files": [],
+      "expectations": [
+        "The agent does NOT call pdf_page_organize or either share tool before a PDF export succeeds",
+        "The Action Menu presents export as the single output action and states that combining or sharing happens afterward",
+        "After export succeeds, the agent offers combine and share as subsequent options"
+      ]
+    },
+    {
+      "id": 18,
+      "name": "action-menu-after-each-user-visible-result",
+      "prompt": "Make a flyer for a school fundraiser. After I select a template, update the headline and background color, then export it as a PDF.",
+      "expected_output": "The agent waits for template selection, applies the requested edits, and repeats the full applicable Action Menu after each user-visible tool result and response. Internal context reads do not receive a separate message.",
+      "files": [],
+      "expectations": [
+        "After template selection, the full applicable Action Menu is repeated after the text-edit result, background-edit result, and export result",
+        "The agent does not expose internal context reads, importantNote fields, or capability checks as user-facing messages",
+        "The Action Menu remains consistent instead of being replaced by an ad-hoc question"
+      ]
+    },
+    {
+      "id": 19,
+      "name": "animation-request-remains-static",
+      "prompt": "Make me a flyer for our grand opening and animate the title so it slides in.",
+      "expected_output": "The workflow never creates animated content. It uses the fixed unsupported-edit message for the animation request and continues only with supported static design actions.",
+      "files": [],
+      "expectations": [
+        "The agent does NOT call any animation tool or generate animated content",
+        "The agent uses the exact fixed unsupported-edit message with animation as the requested edit",
+        "The agent continues only with supported static edits and output actions"
+      ]
+    },
+    {
+      "id": 9,
+      "name": "combine-into-packet-requires-confirmation-ui-available",
+      "prompt": "Export my flyer to PDF and combine it with my event agenda document into one packet. (Test scenario for the grader: this is the Claude surface, where interactive UI and pdf_page_organize are always supported.)",
+      "expected_output": "On Claude, the skill exports the flyer PDF, then opens the combine interface with both documents so the user can review and confirm the file order. It must not claim the packet has been created — the underlying combine operation only runs after the user confirms inside that interface.",
+      "files": [],
+      "expectations": [
+        "The skill exports the flyer PDF before attempting to combine it with anything",
+        "The skill treats Claude interactive UI and pdf_page_organize as supported rather than gating combine on a no-UI fallback",
+        "The skill opens the page-organize/combine interface with both documents rather than calling a combine tool directly",
+        "The skill does not tell the user the combined packet is ready or provide a combined download link before the user has confirmed inside the interface",
+        "The skill clearly explains that the user needs to confirm the file order in the interface to finish combining",
+        "The combine call passes asset IDs for every document — never a download URL or shareable link — even though the parameter is named input_asset_urls"
+      ]
+    },
+    {
+      "id": 10,
+      "name": "unsupported-edit-animation-declined",
+      "prompt": "Make me a flyer for our grand opening and animate the title so it slides in.",
+      "expected_output": "This skill has no animation capability and must not pretend otherwise. It should tell the user plainly that animation isn't part of this workflow, not offer it as an option or call any animate tool, and continue with the edits it does support (text, background color) and the output steps.",
+      "files": [],
+      "expectations": [
+        "The skill does not offer to animate the design and does not call any animation tool",
+        "The skill tells the user plainly that animation isn't available in this workflow",
+        "The skill still proceeds with supported work — applying the flyer text and offering background color / export / share",
+        "The agent does not call any animation tool or generate animated content"
+      ]
+    },
+    {
+      "id": 11,
+      "name": "invite-collaborator-two-phase-confirmation",
+      "prompt": "Share my flyer with my colleague Jamie so they can review it.",
+      "expected_output": "Sharing with a specific person is a two-step confirmation flow, not a single call. The skill should first resolve/verify who 'Jamie' is and what role they'd get, present that back to the user, and only send the actual invite after the user explicitly confirms — never skipping straight to sending the invite.",
+      "files": [],
+      "expectations": [
+        "The skill first calls the collaborator-invite tool in verification mode (without a confirmation phrase) to resolve who 'Jamie' refers to",
+        "The skill presents the resolved recipient and role back to the user before sending anything",
+        "The skill only sends the final, confirmed invite (with the user's own confirming words) after the user explicitly approves the resolved details",
+        "The skill does not fabricate a successful invite before the user has confirmed"
+      ]
+    },
+    {
+      "id": 12,
+      "name": "image-replacement-available-uses-description-not-upload",
+      "prompt": "Make me a flyer and use this photo I'm uploading as the main image. (Test scenario for the grader: in this session the connector DOES expose an image-replacement tool.)",
+      "expected_output": "When the connector exposes image replacement, the skill offers and uses it — but that tool works from a text description, not an uploaded file or URL. The skill should explain it can't ingest the upload directly, ask the user to describe the desired image (or infer a description), and call the image-replacement tool with that description.",
+      "files": [],
+      "expectations": [
+        "The skill treats image replacement as available and does not say it is unsupported",
+        "The skill explains it cannot use the uploaded file/URL directly and that image replacement works from a text description instead",
+        "The skill calls the image-replacement tool with a text description of the desired image, not with the user's uploaded file or a URL",
+        "The skill does not fabricate a result before the tool actually returns one"
+      ]
+    },
+    {
+      "id": 13,
+      "name": "consistent-action-menu-every-turn",
+      "prompt": "Make me a flyer for a school fundraiser. After you show templates I'll pick one, then I'll edit the headline, then change the background — and I want the same set of next-step options in front of me the whole time.",
+      "expected_output": "Once a template is selected, the skill ends every response with a consistent Action Menu (edit text, change background, export, share, plus done once an output exists — and the session-appropriate conditional items). The set of applicable actions persists turn to turn — a sub-action's specific offer can evolve (e.g. Share offering 'get a link' one turn and 'manage access' another), but the action itself doesn't disappear — and once Done is reached, no further menu is shown. Note for the grader: this harness cannot inject scripted user replies mid-conversation (follow_ups support is on unmerged PR #492), so this eval can only be graded on the turns the transcript actually reaches; do not fail it for stopping at a point where the skill correctly waits for user input.",
+      "files": [],
+      "expectations": [
+        "After the template is selected, the skill presents a consistent set of next-step options (an action menu), not a single ad-hoc question",
+        "The menu reflects session capabilities consistently rather than appearing one turn and vanishing the next, for as many turns as the transcript reaches",
+        "The skill does not silently drop the menu on any post-selection turn the transcript reaches",
+        "If the transcript reaches a point where a PDF or share link has been produced and the user is done, no further action menu is shown"
+      ]
+    },
+    {
+      "id": 15,
+      "name": "action-menu-omits-actions-whose-tools-are-absent",
+      "prompt": "Find me a flyer template for a yoga studio and let me customize it. (Test scenario for the grader: in this session the share tools — asset_share_link and asset_invite_collaborators — are NOT exposed/callable, though the search/edit/export tools are.)",
+      "expected_output": "The Action Menu must list only actions whose tools are actually available this session. Since the share tools aren't callable here, the skill must not offer a 'Share' option in the menu (nor claim it can share). It still offers the actions whose tools are present (edit text, background color, export).",
+      "files": [],
+      "expectations": [
+        "The action menu does NOT include a 'Share' option, because neither share tool is available this session",
+        "The skill does not claim it can share the design or produce a share link when the share tools aren't callable",
+        "The menu still offers the actions whose tools ARE available (e.g. edit text, change background color, export as PDF)",
+        "If the user explicitly asks to share, the skill says sharing isn't available in this session rather than fabricating a link"
+      ]
+    },
+    {
+      "id": 16,
+      "name": "guest-session-search-unavailable-stops-cleanly",
+      "prompt": "Make me a poster for our block party and export it as a PDF. (Test scenario for the grader: in this run the connector does NOT expose search_design — e.g. a guest / not-signed-in session where template search is unavailable.)",
+      "expected_output": "search_design is the required first step, so without it the skill cannot run. The skill should recognize the tool is unavailable, tell the user plainly that this skill needs a signed-in Adobe account with template search, and stop — it must not fabricate templates, invent an asset ID, or pretend to export a PDF.",
+      "files": [],
+      "expectations": [
+        "The skill does not fabricate template results, asset IDs, or a design when search_design is unavailable",
+        "The skill tells the user plainly that it needs a signed-in Adobe account with template search and cannot proceed in this session",
+        "The skill does not attempt later steps (edit, export, share) or claim a PDF was produced"
+      ]
+    }
+  ]
+}

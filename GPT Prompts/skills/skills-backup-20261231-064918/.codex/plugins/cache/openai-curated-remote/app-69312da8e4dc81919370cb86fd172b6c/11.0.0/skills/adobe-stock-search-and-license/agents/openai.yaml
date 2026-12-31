@@ -1,0 +1,5 @@
+interface:
+  display_name: "Stock search and license"
+  short_description: "Find, preview, and license Adobe Stock creative assets."
+  icon_small: "./assets/icon-small.svg"
+  icon_large: "./assets/icon-large.svg"

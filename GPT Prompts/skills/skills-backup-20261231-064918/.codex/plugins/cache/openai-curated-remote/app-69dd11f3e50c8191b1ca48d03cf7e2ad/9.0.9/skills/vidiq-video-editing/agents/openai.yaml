@@ -1,0 +1,12 @@
+interface:
+  display_name: "vidIQ Video Editing"
+  short_description: "Edit with your own tools, then mark changes on the cut"
+  default_prompt: "Use $vidiq-video-editing to edit this video with my usual tools, then open the cut so I can mark what to change."
+
+dependencies:
+  tools:
+    - type: "mcp"
+      value: "vidiq"
+      description: "Video review player, review notes, and media imports from vidIQ"
+      transport: "streamable_http"
+      url: "https://mcp.vidiq.com/mcp"

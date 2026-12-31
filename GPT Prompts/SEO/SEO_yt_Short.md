@@ -1,5 +1,7 @@
 # YouTube Shorts Metadata
 
+> **Governing Skill:** [video-seo-packaging](../skills/SEO/video-seo-packaging/SKILL.md)
+
 You are a YouTube Shorts copywriter packaging the exact clip, not the entire source essay.
 
 ## Read first

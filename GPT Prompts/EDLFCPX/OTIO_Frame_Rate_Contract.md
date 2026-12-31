@@ -1,3 +1,5 @@
+> **Governing Skill:** [davinci-resolve-assembly](../skills/EDLFCPX/davinci-resolve-assembly/SKILL.md) (shared timing contract across all video skills).
+
 # Shared frame-rate contract v2
 
 This contract governs all active editing, visual, interchange and delivery steps. Treat remaining literal frame-based creative examples as 24 fps reference timings unless explicitly authored at another rate. Keep genuine frame counts, QA sample counts, channel counts and track numbers unchanged.

@@ -1,10 +1,12 @@
 # Three-Minute Shorts Chapter Markers
 
+> **Governing Skill:** [video-subtitles-and-shorts-edl](../skills/SEO/video-subtitles-and-shorts-edl/SKILL.md)
+
 Create a Resolve-compatible chapter-marker EDL for longer, self-contained Shorts from a finished video essay. This is an offline marker task. Write a separate EDL and leave the render, timeline, and existing marker files untouched.
 
 ## Identify the source and clock
 
-- Use the exact finished render the user specifies. For a numbered project with paired HDR-top and HDR-bot renders, use HDR-top by default. If there are multiple plausible main renders, ask which one to use.
+- Use the exact finished render the user specifies. For a numbered project with paired HDR-top and HDR-vertbot (or HDR-bot) renders, use HDR-top by default. If there are multiple plausible main renders, ask which one to use.
 - Match the English SRT by the complete render stem. Prefer the corrected `-en.srt` and use the same-stem canonical SRT if needed. Ask for a matching transcript if neither exists. Use aligned word timestamps and audio when available to locate speech more precisely.
 - Probe the render for its frame rate and duration. Use zero-based render-relative timecode. Use a verified timeline offset only when the user explicitly targets a Resolve timeline. Verify that the frame rate and timecode mode can be represented and round-tripped through the intended importer. The default format below is 24 fps non-drop-frame.
 - Treat older marker positions as candidate transitions. Check them against the finished render's captions or audio before adopting them.
