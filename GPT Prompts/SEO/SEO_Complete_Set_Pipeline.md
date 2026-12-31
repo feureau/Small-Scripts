@@ -14,6 +14,8 @@ Activate (or `read_file` from disk) the governing skill for each phase alongside
 
 Honor the user's requested action before entering any phase. Discussing, auditing, or planning this pipeline produces a plan only. Editing these prompt files changes their specifications only. Neither action authorizes transcription, image generation, video edits, or release-file generation. Execute the pipeline when the user requests execution; a path supplied during an already authorized task identifies its target without requiring repeated confirmation.
 
+For a standalone title action read [shared packaging](YouTube_Packaging_Common.md), [title development](YouTube_Title_Development.md), [channel strategy](YouTube_Channel_Strategy.md) and [evaluation](YouTube_Title_Evaluation.md) and the requested format prompt. Stop after that action. Do not enter unrelated release phases.
+
 For a Shorts marker EDL request, route directly to Phase 1C. Run only the source preparation needed for that EDL and any other deliverables the user requests. A complete SEO set can include an EDL when requested.
 
 ---
@@ -125,6 +127,7 @@ Using `<base>-en.srt` as the Primary Source—supplemented by the reference mono
 For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use the exact target render and its corrected transcript. Run `python "F:\GitHub\Small-Scripts\Programming\seo_tools.py" chapters "<video_path>" --min-gap 25` to generate aligned `MM:SS` chapter candidates from script paragraphs, and run `seo_tools.py stamp "<video_path>"` after writing `<seo_dir>/<base>-youtube-packaging.md` so the render fingerprint stays synchronized. Keep approved title choices and optional title-thumbnail handoffs synchronized through `<seo_dir>/<base>-youtube-packaging.md`. Research and QA notes stay outside uploader JSON. This metadata phase does not implicitly authorize thumbnail generation.
 
 1. **YouTube Long-Form Text:**
+   - Resolve title choices once through the shared title guides. Reuse approved titles and concept IDs from the packaging brief or thumbnail project. Carry the exact selected YouTube title into block 1 and uploader JSON. Keep the same supported premise in platform-native adaptations and preserve each platform’s language and restrictions. Never feed a localized or social headline back into the YouTube selection.
    - Call `./SEO_yt_Long.md` (`f:\GitHub\Small-Scripts\GPT Prompts\SEO\SEO_yt_Long.md`)
    - Save as: `<seo_dir>/<base>-youtube.txt`
 2. **YouTube Uploader JSON Sidecar (`yt.py` compatible):**
@@ -173,7 +176,7 @@ For the YouTube steps, first read ./YouTube_Packaging_Common.md from disk. Use t
 
 > **Governing Skill:** [youtube-thumbnail-director](../skills/Thumbnail/youtube-thumbnail-director/SKILL.md)
 
-Do not generate thumbnails merely because this metadata pipeline is running. When the user includes thumbnail generation in the task, read and follow ../Thumbnail/SEO_Thumbnail_Long.md or ../Thumbnail/SEO_Thumbnail_Short.md as appropriate, together with ./YouTube_Packaging_Common.md. Pass the approved or provisional title concepts through the shared packaging brief. Keep the selected/default title synchronized with the text and JSON sidecars. Follow the child's current export profile, testing mode, and revision budget; do not insert a cover frame or edit a video from a thumbnail task.
+Do not generate thumbnails merely because this metadata pipeline is running. When the user includes thumbnail generation in the task, read and follow the matching Long videos or Shorts section of [Thumbnail Director](../Thumbnail/Pipeline/Thumbnail_Director.md), or the [frame pipeline](../Thumbnail/Pipeline/Thumbnail_Pipeline.md) for a frame-based request, together with ./YouTube_Packaging_Common.md. Pass the approved or provisional title concepts through the shared packaging brief. Keep the selected/default title synchronized with the text and JSON sidecars. Follow the child's current export profile, testing mode, and revision budget; do not insert a cover frame or edit a video from a thumbnail task.
 
 ### OPTIONAL PHASE 3D: YOUTUBE VIDEO QUIZ (ONLY WHEN EXPLICITLY REQUESTED)
 

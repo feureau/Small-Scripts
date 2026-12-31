@@ -1,0 +1,25 @@
+{
+  "video_url": "https://youtu.be/OuA24E7cI1I",
+  "report_mode": "Title and thumbnail",
+  "verdict": "They all performed well",
+  "variants": [
+    {
+      "option": 1,
+      "title": "Helluva Boss Just Made Blitzo's Past a Weapon",
+      "visible_to_all_viewers": true,
+      "watch_time_share_percent": 34.2
+    },
+    {
+      "option": 2,
+      "title": "Blitzo's Progress Has One Weak Point — And Striker Knows It",
+      "visible_to_all_viewers": false,
+      "watch_time_share_percent": 32.5
+    },
+    {
+      "option": 3,
+      "title": "What If Barbie Tells Striker About the Circus Fire?",
+      "visible_to_all_viewers": false,
+      "watch_time_share_percent": 33.3
+    }
+  ]
+}

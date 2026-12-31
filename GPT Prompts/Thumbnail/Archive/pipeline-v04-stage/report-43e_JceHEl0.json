@@ -1,0 +1,25 @@
+{
+  "video_url": "https://youtu.be/43e_JceHEl0",
+  "report_mode": "Title and thumbnail",
+  "verdict": "Not enough impressions to declare a winner",
+  "variants": [
+    {
+      "option": 1,
+      "title": "Does Vassago Even See Blitzø as Competition?",
+      "visible_to_all_viewers": true,
+      "watch_time_share_percent": null
+    },
+    {
+      "option": 2,
+      "title": "Vassago Saved Blitzø. That's What Made It Hurt.",
+      "visible_to_all_viewers": false,
+      "watch_time_share_percent": null
+    },
+    {
+      "option": 3,
+      "title": "Vassago Might Be Helping Stolas Choose Blitzø",
+      "visible_to_all_viewers": false,
+      "watch_time_share_percent": null
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+YouTube thumbnail entry point
+
+Read ../SEO/YouTube_Packaging_Common.md from disk first. It owns action modes, source fidelity, visual preferences, reference assignments, generation briefs, export profiles, testing rules, and validation.
+
+For video essays or a named method, apply the shared Video essay thumbnail pipelines section before choosing concepts, counts, typography and filenames. Its creative batch exceptions take precedence over uploader defaults below.
+
+The common file is the authority for shared rules, including creative defaults. If a required shared contract cannot be read, report the gap; do not invent its contents or claim validation against it.
+
+Select the workflow from the user's intended upload and the actual source:
+
+- Long video: read and follow ./SEO_Thumbnail_Long.md.
+- YouTube Short: read and follow ./SEO_Thumbnail_Short.md.
+
+Inspect the video's displayed dimensions and rotation before choosing the output shape. Filename fragments such as Horz, Vertical, or Stacked may describe an internal layout. Use the shared export profile for the intended asset unless the user requests another format.
+
+Honor the requested action and asset count. Review produces findings; concept work produces concepts; explicit generation produces images. Editing these prompt files does not execute their workflows. Do not force three images for every request or multiply title candidates by image variants without authorization.
+
+Preserve existing title selections, concept IDs, and session preferences. Coordinate title copy through ../SEO/SEO_yt_Long.md or ../SEO/SEO_yt_Short.md and the shared packaging brief; use ../SEO/SEO_yt_JSON.md only when metadata serialization is requested.
+
+Apply the common visual preferences, explicit typography mode and emotion-driven expression rules. Preserve user-approved choices.
+
+Follow the common production-method selection, isolated asset briefs, moderation/rights restrictions, actual-output inspection and revision budget, together with the selected child workflow.
+
+For a Shorts batch, follow the Shorts prompt's discovery, reuse, progress-record, and resume procedure. Generate only the selected concepts that still need work.
+
+Keep rules in their owning files. Do not automatically import other thumbnail prompts or earlier project-specific examples as additional instructions.

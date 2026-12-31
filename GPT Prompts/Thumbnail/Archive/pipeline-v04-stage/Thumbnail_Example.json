@@ -1,0 +1,60 @@
+{
+  "ranked_ids": [
+    "D",
+    "F"
+  ],
+  "designs": [
+    {
+      "id": "D",
+      "title": "Blitzø Is Becoming the Stolas He Used to Reject",
+      "headline": "",
+      "hook": "The pursuer now faces rejection.",
+      "evidence": "00:26–00:54",
+      "frames": "S03E01 20:19",
+      "panels": [
+        {
+          "file": "ep-1219.000.png",
+          "box": [
+            8,
+            15,
+            83,
+            83
+          ]
+        }
+      ],
+      "qa": ""
+    },
+    {
+      "id": "F",
+      "title": "Is Blitzø Repeating the Same Mistake?",
+      "headline": "MISSED CALL",
+      "accent": "CALL",
+      "hook": "Two fathers miss what their daughters need.",
+      "evidence": "54:09",
+      "frames": "S03E01 17:35 and 20:19",
+      "panels": [
+        {
+          "file": "ep-1055.000.png",
+          "box": [
+            42,
+            9,
+            88,
+            59
+          ]
+        },
+        {
+          "file": "ep-1219.000.png",
+          "box": [
+            62,
+            33,
+            78,
+            69
+          ],
+          "zoom": 1.22
+        }
+      ],
+      "qa": "",
+      "split_at": 59
+    }
+  ]
+}

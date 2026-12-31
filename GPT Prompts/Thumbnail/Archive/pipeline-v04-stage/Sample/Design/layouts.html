@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Blitzø Knows How to Love. But Not How to Be Loved.</title>
+<style>
+@font-face {
+    font-family: Studio Condensed;
+    src: url("AkzidenzGrotesk-ExtraBoldCond.otf") format("opentype");
+    font-weight: 800;
+}
+body { margin: 0; background: #21162b; }
+section { position: relative; width: 1920px; height: 1080px; overflow: hidden; margin-bottom: 24px; background: #21162b; }
+img { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+h1 {
+    position: absolute;
+    z-index: 3;
+    margin: 0;
+    color: #fff3e4;
+    font: 800 162px/.91 Studio Condensed, Impact, sans-serif;
+    -webkit-text-stroke: 13px #1e1229;
+    text-shadow: 0 9px #1e1229;
+    paint-order: stroke fill;
+}
+em { color: #ffc187; font-style: normal; }
+.mask .panel { position: absolute; inset-block: 0; overflow: hidden; }
+.mask .left { left: 0; right: 52%; }
+.mask .right { left: 48%; right: 0; border-left: 10px solid #cfb0cf; }
+.mask .left img { width: 1920px; left: -737px; filter: brightness(1.20) saturate(1.10); }
+.mask .right img { width: 1920px; left: -269px; filter: brightness(1.21) saturate(1.08); }
+.mask::after {
+    position: absolute; content: ""; inset: 56% 0 0;
+    background: linear-gradient(transparent,#170d24e0);
+}
+.mask h1 { inset-inline: 0; bottom: 91px; text-align: center; }
+.friend img { filter: brightness(1.30) saturate(1.13); transform: translateX(69px) scale(1.17); transform-origin: 80% 44%; }
+.friend::after {
+    position: absolute; content: ""; inset: 0;
+    background: linear-gradient(90deg,#221529c7,transparent 53%);
+}
+.friend h1 { left: 65px; top: 344px; font-size: 113px; }
+.friend em { display: block; font-size: 1.28em; color: #ffe297; }
+.dance img { transform: scale(1.05); transform-origin: 52% 48%; filter: brightness(1.07) contrast(1.06) saturate(1.04); }
+</style>
+<section id="A" class="mask">
+    <div class="panel left"><img src="Y-676.000.png" alt=""></div>
+    <div class="panel right"><img src="Y-1408.000.png" alt=""></div>
+    <h1>MY DAY WAS <em>AMAZING</em></h1>
+</section>
+<section id="B" class="friend">
+    <img src="M-1067.000.png" alt="">
+    <h1>YOU DON’T <em>HATE ME?</em></h1>
+</section>
+<section id="C" class="dance">
+    <img src="S-1628.000.png" alt="">
+</section>
+</html>

@@ -17,51 +17,21 @@ The common file is the authority for shared rules, including creative defaults. 
 - Identify relevant query wording and whether the main objective is search discovery, Home/Suggested interest, or a hybrid. Mark inferred query ideas as unverified when analytics or research is unavailable.
 - Preserve approved concept IDs and title selections. If no brief exists, develop candidate promises before polishing wording.
 
-## Deliverables
+## Scope
+
+For title work use [title development](YouTube_Title_Development.md), [channel strategy](YouTube_Channel_Strategy.md) and [evaluation](YouTube_Title_Evaluation.md). Apply the deliverables and five-block layout below only for a full metadata request. For a narrower request return only the requested work.
+
+## Full metadata deliverables
 
 1. Three candidate titles.
 2. One description appropriate to the video.
 3. One comma-separated tags list compatible with the shared uploader rules.
 4. For a coordinated file workflow, the shared packaging brief carrying the title-thumbnail concept mapping. Keep it separate from the five paste-ready blocks.
 
-## Title discovery and selection
+## Title discovery and visual partnership
 
-The title is a promise of discovery, not a summary. Optimize for qualified curiosity and audience satisfaction, not clicks at any cost. For long-form analysis, favor Browse/Suggested when the audience and topic warrant it; choose Search or a hybrid when the evidence supports it. Do not assume the channel's actual traffic mix without analytics.
+Use the shared title workflow once. Reuse any existing compatible shortlist. Check each finalist against the audience question, prior channel packages and rejected premises. For a coordinated request preserve the approved wording, IDs and visual assignments. Use a provisional default only where no approved selection exists.
 
-### Develop the candidate pool
-
-1. Read the complete target transcript. Distinguish the central thesis, supporting claims, interpretation, speculation, and actual events. Map the opening and major payoffs to verified timestamps or source passages.
-2. Identify the intended viewer, what they are likely to know, and what is newly interesting to them. Mark unverified audience assumptions. Identify the stakes: what changes, why it matters, who is affected, or what becomes newly possible.
-3. Extract approximately 5–10 distinct supported discoveries when the material warrants it. Use fewer for a narrow video. Separate different promises from mere wording changes. For each promising hook, identify its evidence and payoff; exclude anything not delivered by the video.
-4. Explore useful narrative frames: transformation, dramatic irony, hidden contradiction, unexpected consequence, counterintuitive solution, specific emotional conflict, recontextualization, historical revelation, practical benefit, future possibility, or a genuine unresolved question. These are options, not a mandatory rotation. Match the emotional tone to the video: anticipation, hope, humor, awe and nostalgia are as legitimate as conflict or fear.
-5. Explore a pool of roughly 20–30 candidates for a substantial or difficult video; fewer when enough strong options exist. Combine compatible hooks only when they strengthen a single clear proposition. Make each candidate natural spoken language. Keep the reasoning/shortlist in the brief, not the paste-ready output.
-6. Reject weak or misleading candidates before ranking. Check for vague bait, generic phrases, repetitive paraphrases, unnecessary qualifiers, awkward keywords, implied proof of speculation, unsupported causation, and titles that give away all the payoff. Do not manufacture disagreement or a darker story than the source.
-
-### Evaluate and finalize
-
-- Mandatory gate: exact target video, supported promise, preserved thesis direction and uncertainty, applicable limits, honest opening/payoff alignment. A failing title is ineligible even if highly clickable. Check visual compatibility when a visual exists; mark unavailable visual evidence rather than pretend to inspect it.
-- Compare finalists using the editorial rubric below. Rate each criterion 0–10 with a short reason, weight the rating by its listed percentage, and sum to 100 if useful. Scores are subjective comparisons, not CTR predictions; avoid false precision, and do not let a tiny score difference override editorial judgment or a user's approved title.
-
-| Criterion | Weight |
-|---|---:|
-| Curiosity gap (specific proposition; explanation still open) | 20% |
-| Script accuracy and relevance | 20% |
-| Emotional impact or useful audience stake | 20% |
-| Specificity and originality | 15% |
-| Instant readability | 10% |
-| Thumbnail compatibility | 10% |
-| Natural keyword/audience relevance | 5% |
-
-- If relevant channel experiments are supplied, compare genuinely similar packages and use their findings as hypotheses, not universal rules. Optional title scoring/competitor tools may supplement judgment if available, permitted, and within the user's authorized credit budget. Do not fabricate scores, usage, search demand, or analytics. General research is guidance; observational associations do not establish causal lifts.
-- Select the three strongest useful alternatives. For package tests, favor meaningfully distinct promises within the chosen discovery objective; for title-only tests, vary framing while keeping the same visual promise. Do not force a search/curiosity/hybrid split or sacrifice source alignment for diversity. A confirmed title remains the default unless the user authorizes replacement.
-
-## Titles and visual partnership
-
-- Usually aim for 40-60 characters as an editorial preference. Shorter or longer is acceptable when clearer and within the shared platform limit.
-- Put the essential subject and promise early. Do not pad a title or break natural phrasing to meet a character target.
-- State the interesting proposition clearly and leave its explanation open. Prefer a strong declarative statement when it conveys more information than a question; use a question when the uncertainty itself is the hook. Avoid generic curiosity bait and title formulas that could fit any video.
-- Use emojis, numbers, questions, parentheses, and punctuation only when they improve the promise. No compulsory trailing emoji, numbered framing, or structural punctuation ban.
-- Preserve thesis direction. Avoid sensational promises of evidence, secret access, or a transformation the video does not supply.
 - For each title, develop its visual partner in the shared brief using available source imagery or a feasible original visual concept. Apply the common visual-story and typography rules; preserve approved text choices and leave the headline empty in none mode.
 - Distinguish package, thumbnail-only, and title-only testing as defined in the shared rules. Alternative titles are candidates, not claims of measured superiority.
 - A confirmed title takes precedence over a newly generated alternative. Record the selected title as the default; otherwise Title 1 is provisional.
@@ -92,7 +62,7 @@ For supplied experiment results and authorized retests, follow the common learni
 
 Verify all shared hard limits and source support. Check that each title makes sense with its paired visual, the selected title is unambiguous, and the description promises the actual video. Note unavailable visual evidence or analytics in the brief, not in paste-ready copy.
 
-## Paste-ready output layout
+## Paste-ready output layout for full metadata
 
 Return exactly five fenced code blocks in this order, with no headings or commentary between them:
 

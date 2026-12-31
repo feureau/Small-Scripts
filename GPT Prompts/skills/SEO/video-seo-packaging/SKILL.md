@@ -1,14 +1,18 @@
 ---
 name: video-seo-packaging
 description: >-
-  Generates and validates YouTube long-form and Shorts yt.py JSON sidecars plus
+  Develops, reviews, scores and retests YouTube titles. Generates and validates YouTube long-form and Shorts yt.py JSON sidecars plus
   multi-platform social copy (Bilibili, Bluesky, Instagram, Patreon, TikTok,
   Tumblr). Use when generating SEO metadata for full renders or Shorts folders.
 ---
 
 # Multi-Platform SEO Packaging (Stage 5B)
 
-Always `read_file` [SEO_Complete_Set_Pipeline.md](../../../SEO/SEO_Complete_Set_Pipeline.md), [YouTube_Packaging_Common.md](../../../SEO/YouTube_Packaging_Common.md), and each target platform `.md` file ([SEO_yt_Long.md](../../../SEO/SEO_yt_Long.md), [SEO_yt_Short.md](../../../SEO/SEO_yt_Short.md), [SEO_yt_JSON.md](../../../SEO/SEO_yt_JSON.md), [SEO_BiliBili.md](../../../SEO/SEO_BiliBili.md), [SEO_Bsky.md](../../../SEO/SEO_Bsky.md), [SEO_Instagram.md](../../../SEO/SEO_Instagram.md), [SEO_Patreon.md](../../../SEO/SEO_Patreon.md), [SEO_Tiktok.md](../../../SEO/SEO_Tiktok.md), [SEO_Tumblr.md](../../../SEO/SEO_Tumblr.md)) before writing copy.
+Resolve prompt links from the live checkout at F:\GitHub\Small-Scripts\GPT Prompts\skills\SEO\video-seo-packaging. Read [shared packaging](../../../SEO/YouTube_Packaging_Common.md) first. For YouTube title work read [development](../../../SEO/YouTube_Title_Development.md), [channel strategy](../../../SEO/YouTube_Channel_Strategy.md), [evaluation](../../../SEO/YouTube_Title_Evaluation.md) and the relevant long or Short prompt linked below. For titles, reviews, scoring or retest proposals alone stop after that action. Preserve approved titles. Do not create release files or launch tests for those requests.
+
+For full metadata work read [SEO_Complete_Set_Pipeline.md](../../../SEO/SEO_Complete_Set_Pipeline.md), [YouTube_Packaging_Common.md](../../../SEO/YouTube_Packaging_Common.md), and each target platform `.md` file ([SEO_yt_Long.md](../../../SEO/SEO_yt_Long.md), [SEO_yt_Short.md](../../../SEO/SEO_yt_Short.md), [SEO_yt_JSON.md](../../../SEO/SEO_yt_JSON.md), [SEO_BiliBili.md](../../../SEO/SEO_BiliBili.md), [SEO_Bsky.md](../../../SEO/SEO_Bsky.md), [SEO_Instagram.md](../../../SEO/SEO_Instagram.md), [SEO_Patreon.md](../../../SEO/SEO_Patreon.md), [SEO_Tiktok.md](../../../SEO/SEO_Tiktok.md), [SEO_Tumblr.md](../../../SEO/SEO_Tumblr.md)) before writing copy.
+
+The following file defaults apply only to requested release deliverables.
 
 ## 1. YouTube Long-Form & `yt.py` JSON Guardrails
 - Save `<base>-youtube.txt`, `<base>-youtube.json`, `<base>-youtube-packaging.md`, and the 6 non-YouTube platform `.txt` files directly beside the rendered video in `06_Renders/` by default (so `yt.py` auto-discovers sidecars), reserving `07_SEO/Thumbnails/` for thumbnails unless `07_SEO/` is explicitly requested.

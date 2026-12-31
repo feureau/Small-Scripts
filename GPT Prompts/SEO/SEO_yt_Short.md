@@ -18,16 +18,22 @@ The common file is the authority for shared rules, including creative defaults. 
 - Confirm this is an intended Shorts upload using the actual format and current platform guidance. A horizontal chapter excerpt is not automatically a YouTube Short because its folder says Shorts.
 - Establish the clip's one central promise, supporting moment, intended audience, and relevant query wording.
 
-## Deliverables
+## Scope
+
+For title work use [title development](YouTube_Title_Development.md), [channel strategy](YouTube_Channel_Strategy.md) and [evaluation](YouTube_Title_Evaluation.md). Apply the deliverables and five-block layout below only for a full metadata request. For a narrower request return only the requested work.
+
+## Full metadata deliverables
 
 Produce three title candidates, one concise description, and a compatible tags list. For coordinated cover work, persist the shared brief in short mode with one selected cover concept and its title mapping.
 
 ## Clip-specific creative development
 
+Use the clip-specific pool and length below instead of long-form defaults. Check repeated hooks across neighboring cuts. Keep approved title and cover pairings intact.
+
 The Short sells one moment, useful discovery, joke, emotion, or payoff that the clip actually delivers. Identify the opening, central action/claim, tension or change, payoff, and the audience's likely prior knowledge. Keep context from the parent video separate from evidence in the clip. A promise requiring the full essay is ineligible.
 
 - Develop a few genuinely distinct angles (e.g., specific revelation, contrast, transformation, emotional consequence, practical benefit, or an honest unresolved question). Explore roughly 6–12 candidates for a difficult clip; fewer when sufficient. Do not require this count for every batch item. Favor simple, informative language and curiosity that the clip can satisfy; avoid generic bait or unsupported stakes.
-- Gate every candidate on clip fidelity, opening/payoff agreement, preserved qualifiers, exact stem, and platform limits. Evaluate survivors comparatively on clarity, specific curiosity, audience stake, natural keywords, and cover compatibility. Use the long-form weighted rubric only if helpful; do not make detailed scoring mandatory for a large batch. Editorial or optional tool scores are not predicted performance guarantees; use paid/credit-consuming tools only within authorized budget.
+- Gate every candidate on clip fidelity, opening/payoff agreement, preserved qualifiers, exact stem, and platform limits. Evaluate survivors comparatively on clarity, specific curiosity, audience stake, natural keywords, and cover compatibility. Use the shared editorial rubric only if helpful; do not make detailed scoring mandatory for a large batch. Editorial or optional tool scores are not predicted performance guarantees; use paid/credit-consuming tools only within authorized budget.
 - Select three useful editorial alternatives and one default title paired with the selected cover. Preserve approved selections. Keep only concise rationale, support, and the opening/payoff check in the shared brief; never add working notes to the five-block release output.
 
 ## Titles
@@ -59,7 +65,7 @@ Use the shared tag compatibility rules with no minimum quota. If JSON is request
 
 Verify source fidelity, title-cover-opening agreement, shared limits, and an exact stem match. Do not generate a cover, insert a hero frame, transcribe, or upload unless those actions were requested.
 
-## Paste-ready output layout
+## Paste-ready output layout for full metadata
 
 Return exactly five fenced code blocks in this order, with no headings or commentary between them:
 

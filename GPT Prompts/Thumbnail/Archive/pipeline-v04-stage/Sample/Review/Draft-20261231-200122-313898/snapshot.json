@@ -1,0 +1,48 @@
+{
+  "ids": [
+    "A",
+    "B",
+    "C"
+  ],
+  "brief": {
+    "title": "Blitzø Knows How to Love. But Not How to Be Loved.",
+    "url": "https://youtu.be/DBhiSfi7RCo",
+    "previous_test": "No Studio report or prior variant shares supplied. Preserved exact published title as project metadata. The three newly developed titles are carried over unchanged.",
+    "recommendation": "Lead with the sharp contrast between surviving Striker and calling the day amazing. Test the belief that care must be earned and the contrast between staying for Stolas and letting him in.",
+    "ranked_ids": [
+      "A",
+      "B",
+      "C"
+    ],
+    "designs": [
+      {
+        "id": "A",
+        "title": "Blitzø Survived Striker but Couldn’t Tell Stolas He Was Hurting",
+        "headline": "MY DAY WAS AMAZING",
+        "hook": "Why can Blitzø survive a confrontation and still struggle to say he had a bad day?",
+        "evidence": "Essay 0:00–1:21 opens with the fight and false report. 16:54–19:33 shows Stolas asking, Blitzø leaving things out and the support Stolas never gets a chance to offer.",
+        "frames": "S03E07 11:16 (Y-676.000.png) and 23:28 (Y-1408.000.png). Editorial split of Striker’s attack and Blitzø putting on a grin at home. The episode captions at 23:25 verify the displayed line.",
+        "qa": "Both expressions and the difference between the two settings register at 160 px. Their faces clear the split. The full quote remains readable and clears the duration badge."
+      },
+      {
+        "id": "B",
+        "title": "Blitzø Keeps Trying to Earn the Love He Already Has",
+        "headline": "YOU DON’T HATE ME?",
+        "hook": "Why does Blitzø expect to have to earn comfort even from friends who already care?",
+        "evidence": "Essay 3:12–4:46 explains the role of usefulness in his upbringing. 9:33–10:44 and 21:51–22:33 show Millie valuing him and examine why he struggles to accept care without providing something first.",
+        "frames": "S02E10 17:47 (M-1067.000.png). Intact shot of Millie and Blitzø talking through what happened, with both expressions visible. Blitzø is in the Bethany costume. The headline is a phrase from his question in the same conversation at 17:35.",
+        "qa": "Switched from a frame that hid Millie’s face to one that shows both expressions. Shifted the crop right and narrowed the headline so it stays off the faces. The headline and faces clear the badge and are readable at 160 px."
+      },
+      {
+        "id": "C",
+        "title": "Blitzø Is Learning to Stay but Still Won’t Let Stolas In",
+        "headline": "",
+        "hook": "What changed when Blitzø learned to stay for Stolas, and what has he yet to do in return?",
+        "evidence": "Essay 11:06–12:12 discusses how Blitzø stays with Stolas and dances with him. 22:33–23:28 returns to the reverse opportunity when he closes off his own feelings.",
+        "frames": "S02E12 27:08 (S-1628.000.png). Intact Sinsmas dance frame with both faces and a visible hand connection. The title supplies the later contrast.",
+        "qa": "The two faces and meeting hands retain their separation at 160 px. The duration badge covers only lower-right background and clothing."
+      }
+    ]
+  },
+  "layout": "<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<title>Blitzø Knows How to Love. But Not How to Be Loved.</title>\n<style>\n@font-face {\n    font-family: Studio Condensed;\n    src: url(\"AkzidenzGrotesk-ExtraBoldCond.otf\") format(\"opentype\");\n    font-weight: 800;\n}\nbody { margin: 0; background: #21162b; }\nsection { position: relative; width: 1920px; height: 1080px; overflow: hidden; margin-bottom: 24px; background: #21162b; }\nimg { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }\nh1 {\n    position: absolute;\n    z-index: 3;\n    margin: 0;\n    color: #fff3e4;\n    font: 800 162px/.91 Studio Condensed, Impact, sans-serif;\n    -webkit-text-stroke: 13px #1e1229;\n    text-shadow: 0 9px #1e1229;\n    paint-order: stroke fill;\n}\nem { color: #ffc187; font-style: normal; }\n.mask .panel { position: absolute; inset-block: 0; overflow: hidden; }\n.mask .left { left: 0; right: 52%; }\n.mask .right { left: 48%; right: 0; border-left: 10px solid #cfb0cf; }\n.mask .left img { width: 1920px; left: -737px; filter: brightness(1.20) saturate(1.10); }\n.mask .right img { width: 1920px; left: -269px; filter: brightness(1.21) saturate(1.08); }\n.mask::after {\n    position: absolute; content: \"\"; inset: 56% 0 0;\n    background: linear-gradient(transparent,#170d24e0);\n}\n.mask h1 { inset-inline: 0; bottom: 91px; text-align: center; }\n.friend img { filter: brightness(1.30) saturate(1.13); transform: translateX(69px) scale(1.17); transform-origin: 80% 44%; }\n.friend::after {\n    position: absolute; content: \"\"; inset: 0;\n    background: linear-gradient(90deg,#221529c7,transparent 53%);\n}\n.friend h1 { left: 65px; top: 344px; font-size: 113px; }\n.friend em { display: block; font-size: 1.28em; color: #ffe297; }\n.dance img { transform: scale(1.05); transform-origin: 52% 48%; filter: brightness(1.07) contrast(1.06) saturate(1.04); }\n</style>\n<section id=\"A\" class=\"mask\">\n    <div class=\"panel left\"><img src=\"Y-676.000.png\" alt=\"\"></div>\n    <div class=\"panel right\"><img src=\"Y-1408.000.png\" alt=\"\"></div>\n    <h1>MY DAY WAS <em>AMAZING</em></h1>\n</section>\n<section id=\"B\" class=\"friend\">\n    <img src=\"M-1067.000.png\" alt=\"\">\n    <h1>YOU DON’T <em>HATE ME?</em></h1>\n</section>\n<section id=\"C\" class=\"dance\">\n    <img src=\"S-1628.000.png\" alt=\"\">\n</section>\n</html>\n"
+}

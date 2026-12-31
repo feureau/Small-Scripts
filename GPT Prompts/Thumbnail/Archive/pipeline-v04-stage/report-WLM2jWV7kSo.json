@@ -1,0 +1,25 @@
+{
+  "video_url": "https://youtu.be/WLM2jWV7kSo",
+  "report_mode": "Title and thumbnail",
+  "verdict": "Test finished without a conclusive result",
+  "variants": [
+    {
+      "option": 1,
+      "title": "Blitzø Doesn't Need Forgiveness to Redeem Himself",
+      "visible_to_all_viewers": true,
+      "watch_time_share_percent": 49.3
+    },
+    {
+      "option": 2,
+      "title": "Why Fizz Forgave Blitzø and Barbie Doesn't Have To",
+      "visible_to_all_viewers": false,
+      "watch_time_share_percent": 31.7
+    },
+    {
+      "option": 3,
+      "title": "Stolas Can Be Forgiven Without Getting Octavia Back",
+      "visible_to_all_viewers": false,
+      "watch_time_share_percent": 19.0
+    }
+  ]
+}
