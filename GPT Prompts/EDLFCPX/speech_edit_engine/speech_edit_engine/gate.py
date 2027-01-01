@@ -84,6 +84,37 @@ def gate_project(
         local_hits = [h for h in scan_repeated_ngrams(ew.get("words", []), n=3, max_word_dist=20, record_fps=fps) if h["ngram"] not in approved_phrases]
         if local_hits:
             warnings.append(f"Local 3-gram repeats in edited_words.json (verify intentional): {len(local_hits)}")
+        ew_words = ew.get("words", [])
+        stutters = []
+        for i in range(len(ew_words) - 1):
+            w0 = str(ew_words[i].get("raw_text", "")).lower().strip(".,?!'\"")
+            w1 = str(ew_words[i + 1].get("raw_text", "")).lower().strip(".,?!'\"")
+            if w0 and w0 == w1 and w0.isalpha():
+                stutters.append(f"{w0} {w1}@{float(ew_words[i].get('rec_start_sec', 0)):.1f}s")
+        if stutters:
+            warnings.append(f"Immediate word stutters in edited_words.json (inspect/trim): {stutters[:12]}")
+        clipped = [
+            f"{w.get('event_id')}:{w.get('raw_text')}@{float(w.get('rec_start_sec', 0)):.2f}s"
+            for w in ew_words
+            if w.get("clipped")
+        ]
+        if clipped:
+            warnings.append(f"Clipped words at event boundary in edited_words.json (check tail/head pad): {clipped[:16]}")
+        by_ev_tail: dict[str, int] = {}
+        for w in ew_words:
+            eid = str(w.get("event_id", ""))
+            ro = int(w.get("rec_out", 0))
+            if ro > by_ev_tail.get(eid, -1):
+                by_ev_tail[eid] = ro
+        tight_tails = []
+        for ev in cutlist.get("events", []):
+            eid = str(ev.get("event_id", ""))
+            if eid in by_ev_tail:
+                margin = int(ev.get("rec_out", 0)) - by_ev_tail[eid]
+                if margin < 3:
+                    tight_tails.append(f"{eid}:{margin}f@{int(ev.get('rec_out', 0))/float(fps):.2f}s")
+        if tight_tails:
+            warnings.append(f"Tight event tail margins (<3f): {tight_tails[:16]}")
 
     # 4. Script alignment & candidate ranking check
     if al_path.exists():
@@ -137,10 +168,20 @@ def gate_project(
                 d for d in sdiff["unscripted_insertions"]
                 if not _is_approved(d) and int(d.get("spoken_word_count", 0)) < 3
             ]
+            ew_words = ew.get("words", [])
+            widx_by_id = {w.get("word_id"): i for i, w in enumerate(ew_words)}
+            def _ctx(item: dict[str, Any]) -> dict[str, Any]:
+                wids = item.get("word_ids") or []
+                if not wids or wids[0] not in widx_by_id:
+                    return item
+                i0 = widx_by_id[wids[0]]
+                i1 = widx_by_id.get(wids[-1], i0)
+                ctx_txt = " ".join(str(w.get("raw_text", "")) for w in ew_words[max(0, i0 - 4):min(len(ew_words), i1 + 5)])
+                return {**item, "context": ctx_txt}
             if bad_drops:
                 failures.append(f"Dropped >=4w script span(s): {bad_drops}")
             if bad_ins:
-                failures.append(f"Unapproved >=3w unscripted insertion(s): {bad_ins}")
+                failures.append(f"Unapproved >=3w unscripted insertion(s): {[_ctx(d) for d in bad_ins]}")
             if minor_ins:
                 warnings.append(f"Minor 1-2w script divergence(s): {len(minor_ins)}")
 

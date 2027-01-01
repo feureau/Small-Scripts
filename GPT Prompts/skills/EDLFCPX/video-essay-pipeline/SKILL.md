@@ -31,8 +31,9 @@ Organize flat project roots into:
 2. **Stage 3A (`V9` Motion Graphics):** Load [video-motion-graphics](../video-motion-graphics/SKILL.md).
 3. **Stage 3B (`V1/V2` & `V6/A3` B-Roll):** Load [video-broll-curation](../video-broll-curation/SKILL.md).
 4. **Stage 4 (Resolve DRT Assembly):** Load [davinci-resolve-assembly](../davinci-resolve-assembly/SKILL.md).
-5. **Stage 5A (Subtitles & Shorts EDL):** Load [video-subtitles-and-shorts-edl](../../SEO/video-subtitles-and-shorts-edl/SKILL.md).
-6. **Stage 5B (SEO Packaging):** Load [video-seo-packaging](../../SEO/video-seo-packaging/SKILL.md).
-7. **Optional Thumbnails:** Load [thumbnail-pipeline](../../Thumbnail/thumbnail-pipeline/SKILL.md).
+5. **Stage 4B (Post-Assembly / Post-Trim Full Audit):** Load [video-pipeline-audit](../video-pipeline-audit/SKILL.md) — required after assembly, after any `V5` trim or `V9`/`V6` shift, and before rendering.
+6. **Stage 5A (Subtitles & Shorts EDL):** Load [video-subtitles-and-shorts-edl](../../SEO/video-subtitles-and-shorts-edl/SKILL.md).
+7. **Stage 5B (SEO Packaging):** Load [video-seo-packaging](../../SEO/video-seo-packaging/SKILL.md).
+8. **Optional Thumbnails:** Load [thumbnail-pipeline](../../Thumbnail/thumbnail-pipeline/SKILL.md).
 
 Reference: [PIPELINE.md](../../../EDLFCPX/PIPELINE.md)

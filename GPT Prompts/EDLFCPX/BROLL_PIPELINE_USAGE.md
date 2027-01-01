@@ -45,6 +45,17 @@ For feature films / copyrighted TV (where blind timestamp sweeps cause wrong-cha
 - Use `allocate_non_overlapping_window(used_ranges, episode_code, w_start_s, dur_s, ep_ceil_s, min_gap_s=2.6, step_s=2.8)` to rotate across verified scene windows with safe separation (`> 2.2s`).
 - Validate via `check_broll_repetitions(...)` and `gate_broll_export(..., check_overlaps=True, window_clips=5, copyright_safe=True, excluded_patterns=("do not use",), check_media_exists=True, max_camera_stretch_s=25.0)`.
 
+## Shared Source-Media Cache (`_broll_cache/`)
+
+Store reusable source-media artifacts alongside the movie/series library inside `<source_media_dir>/_broll_cache/<stem>/` (with `.plexignore` and `.nomedia` at `_broll_cache/` root so media browsers ignore cached images):
+- `meta.json` — `ffprobe` summary (`dur_sec`, `src_fps`, resolution, `audio_streams`, `pix_fmt`, color space) + `{size, mtime}` fingerprint for staleness checks
+- `overview.jpg` & `dense_*.jpg` — reusable visually inspected contact sheets
+- `safe_bounds.json` — visually verified content start/end timestamps (logos and end credits excluded)
+- `scenes.json` — optional hard-cut timestamps (`scdet`) to avoid straddling scene cuts
+- `refs/` — optional verified character/location hero stills for `V9` cards and thumbnails
+
+Keep essay-specific artifacts (placed-clip QA sheets, cutlists, `v6_broll_plan.json`, `v9_manifest.json`) inside each project folder.
+
 ## Relocation
 
 `broll-export` resolves media by basename under the project dir, so moving the project root

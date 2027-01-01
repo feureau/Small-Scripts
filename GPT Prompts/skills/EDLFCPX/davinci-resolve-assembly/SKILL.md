@@ -26,18 +26,18 @@ $PY = if ($env:SPEECH_EDIT_PYTHON) { $env:SPEECH_EDIT_PYTHON } elseif (Test-Path
 ```
 
 ## 2. Non-Negotiable Timeline Invariants
-- **Studio DRT Template:** Never call `CreateEmptyTimeline()`. Always import `../../../DaVinci Resolve/1. Assembly {60p|24p} {HDR|SDR}.drt` and rename `"Assembly"` -> `<Project Folder Name>` (`-top` / `-vertbot` / `-bot` suffixes supported).
+- **Studio DRT Template (HDR Always Default):** Never call `CreateEmptyTimeline()`. Always import `../../../DaVinci Resolve/1. Assembly {60p|24p} HDR.drt` by default — **even when raw OBS camera recordings are tagged `bt709` / `yuv420p`**. Only pass `--sdr` / use `SDR.drt` when the user explicitly requests SDR. Rename `"Assembly"` -> `<Project Folder Name>` (`-top` / `-vertbot` / `-bot` suffixes supported).
 - **Presenter Audio (`A5`):** Map OBS camera `MediaPoolItem`s to **Mono Track 6 `ch [11]` on `A5` only**. `A6–A10` must contain **`0`** clips.
 - **B-Roll Audio:** Map every B-roll `MediaPoolItem` to a single native `Mono`/`Stereo`/`5.1` stream (`linked_audio: {}`) at **`0.0 dB`** (never `-96.0 dB`). Link **`100%`** of `V1/A1`, `V2/A2`, `V5/A5`, and `V6/A3` pairs.
 - **Graphics & HDR Adjustment Clips:** Set `Alpha mode = Straight` on all `V9` `OVL` clips. Verify `V7`/`V8` HDR adjustment clips span `0 → v5_end` (if Resolve API blocks `SetEndFrame` on an existing adjustment clip, explicitly tell the user to drag `V7`/`V8` right edges to `v5_end`).
 - **Render Folder & Save:** Set `TargetDir = <project_dir>/06_Renders`, park playhead at `00:00:00:00`, and `SaveProject()`.
 
 ## 3. Mandatory Read-Only Verification
-Run `audit-resolve` after every Resolve edit (must report `ok: true`, `a5_mono_target_channel_ok: true`, `obs_fanout_tracks: {}`, `checkerboard_gaps: []`, and `0` `V9` overlaps/mismatches):
+Run **all** of these checks after every Resolve assembly **and** after any later V5 trim or V9/V6 change (must report `ok: true`, `a5_mono_target_channel_ok: true`, `obs_fanout_tracks: {}`, `checkerboard_gaps: []`, `0` `V9` overlaps/mismatches/overhangs, and `0` `V9` `FULL` vs `V6` collisions):
 ```powershell
 & $PY -m speech_edit_engine audit-resolve --project-name "<Project Folder Name>" --cutlist 03_Transcripts\<Stem>_cutlist.json --manifest 04_Timelines\MG\<MG>.json
 ```
-And after rendering into `06_Renders/`, run:
+Also verify **every `V9` cue `rec_in` against its spoken trigger word in `03_Transcripts/edited_words.json`** (`|delta| <= 1.5s`) and run `gate-project --project-dir . --stage v5` if `V5` was modified. After rendering into `06_Renders/`, run:
 ```powershell
 & $PY -m speech_edit_engine gate-project --project-dir . --stage full
 ```

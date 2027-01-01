@@ -52,10 +52,10 @@ Activate or `read_file` the governing `SKILL.md` under `../skills/` for each sta
 - **Hard Exit Gate:** Every clip `<= 3.4s`, `0` auto-fill/round-robin cycling, native B-roll audio preserved at `0.0 dB`, and sequential placed-clip timeline QA contact sheet inspected via `read_file`.
 
 ### Stage 4 — DaVinci Resolve `.drt` Assembly & Read-Only Audit
-- **Governing Skill:** [davinci-resolve-assembly](../skills/EDLFCPX/davinci-resolve-assembly/SKILL.md)
-- **Inputs:** Studio template `F:\GitHub\Small-Scripts\DaVinci Resolve\1. Assembly {60p|24p} {HDR|SDR}.drt`, locked cutlist / master OTIO, B-roll plans, `V9` manifest.
-- **Outputs:** Live Resolve timeline `1. <Project Folder Name> {60p|24p} {HDR|SDR}` (plus `-top` / `-vertbot` / `-bot` deliverables), `TargetDir = <proj_dir>/06_Renders`, playhead at `00:00:00:00`.
-- **Hard Exit Gate:** Engine-only assembly (`speech_edit_engine assemble-resolve` / `assemble-from-otio` / `place-gfx` — never ad-hoc scratch scripts), `A5` mapped to Mono Track 6 `ch [11]` with `A6–A10 = 0` clips, `100%` A/V clip linking, `Straight` alpha on `OVL`, `V7`/`V8` HDR adjustment clips spanning `0 -> v5_end`, `audit-resolve` returning `"ok": true`, and post-render `gate-project --project-dir . --stage full`.
+- **Governing Skills:** [davinci-resolve-assembly](../skills/EDLFCPX/davinci-resolve-assembly/SKILL.md) · [video-pipeline-audit](../skills/EDLFCPX/video-pipeline-audit/SKILL.md)
+- **Inputs:** Studio template `F:\GitHub\Small-Scripts\DaVinci Resolve\1. Assembly {60p|24p} HDR.drt` (always default to **HDR** even when raw OBS camera recordings are tagged `bt709` / `yuv420p`; use `SDR.drt` / `--sdr` only when explicitly requested), locked cutlist / master OTIO, B-roll plans, `V9` manifest.
+- **Outputs:** Live Resolve timeline `1. <Project Folder Name> {60p|24p} HDR` (plus `-top` / `-vertbot` / `-bot` deliverables), `TargetDir = <proj_dir>/06_Renders`, playhead at `00:00:00:00`.
+- **Hard Exit Gate:** Engine-only assembly (`speech_edit_engine assemble-resolve` / `assemble-from-otio` / `place-gfx` — never ad-hoc scratch scripts), `A5` mapped to Mono Track 6 `ch [11]` with `A6–A10 = 0` clips, `100%` A/V clip linking, `Straight` alpha on `OVL`, `V7`/`V8` HDR adjustment clips spanning `0 -> v5_end`, and full `video-pipeline-audit` pass (`gate-project --stage v5`, `V9` trigger-word drift `<= 1.5s`, `V6` `<= 3.4s` & `0` `V9 FULL` collisions, `audit-resolve` returning `"ok": true`, and post-render `gate-project --project-dir . --stage full`).
 
 ### Stage 5A — Post-Render Subtitles & 3-Min Shorts Blue Marker EDL
 - **Governing Skill:** [video-subtitles-and-shorts-edl](../skills/SEO/video-subtitles-and-shorts-edl/SKILL.md)

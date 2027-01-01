@@ -57,18 +57,29 @@ STYLE = """<!doctype html><meta charset="utf-8">
 <style>
 body{margin:0;background:#170b22}
 section{position:relative;overflow:hidden;margin-bottom:12px;width:1920px;height:1080px;background:#ffcc61}
-.panel,img,footer,h1{position:absolute}
+.panel,img,header,footer,h1{position:absolute}
 .panel{top:0;height:1080px;overflow:hidden}
 img{filter:brightness(1.12) saturate(1.12)}
 .split .panel:first-child{clip-path:polygon(0 0,100% 0,calc(100% - 110px) 100%,0 100%)}
 .split .panel:nth-child(2){clip-path:polygon(110px 0,100% 0,100% 100%,0 100%)}
+header{inset:0 0 60%;background:linear-gradient(#100316d9,transparent)}
 footer{inset:57% 0 0;background:linear-gradient(transparent,#100316e6)}
 h1{bottom:88px;left:56px;width:1808px;white-space:nowrap;text-align:center;margin:0;
-font:212px/1 Impact;transform:skewX(-7deg);color:#fff6e4;paint-order:stroke fill;
+font:900 212px/1 Impact;font-style:normal;color:#fff6e4;paint-order:stroke fill;
 -webkit-text-stroke:19px #10051a;text-shadow:0 13px #10051a}
+h1.top{top:68px;bottom:auto}
 em{font-style:normal;color:#ffcf42}
 </style>
 """
+
+
+def _format_headline(text, accent, key, label='accent'):
+    if not accent:
+        return html.escape(text)
+    if accent not in text:
+        raise ValueError(f'{key}: {label} must occur in headline')
+    before, after = text.rsplit(accent, 1)
+    return html.escape(before) + '<em>' + html.escape(accent) + '</em>' + html.escape(after)
 
 
 def compose(project, brief):
@@ -76,7 +87,8 @@ def compose(project, brief):
     for item in brief['designs']:
         key=item['id']
         frames=item['panels']
-        headline=item.get('headline','').strip()
+        top_headline=item.get('top_headline','').strip()
+        headline=item.get('headline', item.get('bottom_headline','')).strip()
         if len(frames) not in (1,2):
             raise ValueError('Use one or two panels per design')
         split=len(frames)==2
@@ -91,13 +103,12 @@ def compose(project, brief):
                 output.append(panel_html(project,frame,left,width,limit,split))
             except ValueError as err:
                 raise ValueError(f"{key} {frame['file']}: {err}") from err
+        if top_headline:
+            top_accent=item.get('top_accent','')
+            output.append('<header></header><h1 class="top">'+_format_headline(top_headline,top_accent,key,'top_accent')+'</h1>')
         if headline:
             accent=item.get('accent',headline.split()[-1])
-            if not accent or accent not in headline:
-                raise ValueError(f'{key}: accent must occur in headline')
-            before,after=headline.rsplit(accent,1)
-            output.append('<footer></footer><h1>'+html.escape(before)+'<em>'+
-                          html.escape(accent)+'</em>'+html.escape(after)+'</h1>')
+            output.append('<footer></footer><h1>'+_format_headline(headline,accent,key,'accent')+'</h1>')
         output.append('</section>')
     output.append("""<script>
 document.querySelectorAll("h1").forEach(h=>{
